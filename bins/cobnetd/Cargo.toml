@@ -1,0 +1,4 @@
+[package]
+name = "cobnetd"
+version.workspace = true
+edition.workspace = true
