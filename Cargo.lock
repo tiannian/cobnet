@@ -274,6 +274,7 @@ dependencies = [
  "serde_json",
  "serviceless",
  "tempfile",
+ "thiserror",
  "tokio",
  "tokio-rustls",
  "webpki-roots",

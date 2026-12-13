@@ -1,3 +1,4 @@
+use crate::DnsError;
 use crate::{DnsRecord, DnsResult, QueryRecord, RecordClass, RecordType, UpstreamDnsServer};
 use hickory_proto::{
     op::{Message, MessageType, Query, ResponseCode},
@@ -97,20 +98,23 @@ impl Upstream {
                 address,
                 server_name,
             } => {
-                let connector = self.tls.get_or_insert_with(|| {
-                    let roots =
-                        RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-                    // Match reqwest’s ring provider for conventional TLS 1.2 and 1.3.
-                    #[allow(deprecated)]
-                    let config = ClientConfig::builder_with_provider(Arc::new(
-                        tokio_rustls::rustls::crypto::ring::default_provider(),
-                    ))
-                    .with_safe_default_protocol_versions()
-                    .expect("ring supports TLS 1.3")
-                    .with_root_certificates(roots)
-                    .with_no_client_auth();
-                    TlsConnector::from(Arc::new(config))
-                });
+                let connector = match &mut self.tls {
+                    Some(connector) => connector,
+                    slot @ None => {
+                        let roots = RootCertStore::from_iter(
+                            webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
+                        );
+                        // Match reqwest’s ring provider for conventional TLS 1.2 and 1.3.
+                        #[allow(deprecated)]
+                        let config = ClientConfig::builder_with_provider(Arc::new(
+                            tokio_rustls::rustls::crypto::ring::default_provider(),
+                        ))
+                        .with_safe_default_protocol_versions()?
+                        .with_root_certificates(roots)
+                        .with_no_client_auth();
+                        slot.insert(TlsConnector::from(Arc::new(config)))
+                    }
+                };
                 let stream = connector
                     .connect(
                         server_name.clone().try_into()?,
@@ -142,7 +146,7 @@ impl Upstream {
                 let mut body = Vec::new();
                 while let Some(chunk) = res.chunk().await? {
                     if body.len() + chunk.len() > 65535 {
-                        return Err("oversized DoH response".into());
+                        return Err(DnsError::MessageTooLarge);
                     }
                     body.extend_from_slice(&chunk);
                 }
@@ -161,12 +165,12 @@ impl Upstream {
             || response.queries() != request.queries()
             || response.truncated()
         {
-            return Err("invalid upstream DNS response".into());
+            return Err(DnsError::InvalidResponse);
         }
         match response.response_code() {
             ResponseCode::NXDomain => return Ok(vec![]),
             ResponseCode::NoError => (),
-            code => return Err(format!("DNS upstream returned {code}").into()),
+            code => return Err(DnsError::Upstream(code)),
         }
         Ok(response
             .answers()
@@ -200,7 +204,9 @@ async fn framed(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
     bytes: &[u8],
 ) -> DnsResult<Message> {
-    stream.write_u16(bytes.len().try_into()?).await?;
+    stream
+        .write_u16(u16::try_from(bytes.len()).map_err(|_| DnsError::MessageTooLarge)?)
+        .await?;
     stream.write_all(bytes).await?;
     stream.flush().await?;
     let mut buf = vec![0; stream.read_u16().await? as usize];

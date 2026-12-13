@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+thiserror = "2"
 redb = "3"
 lru = "0.16"
 postcard = { version = "1", features = ["use-std"] }

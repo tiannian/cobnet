@@ -10,8 +10,8 @@ mod cache;
 mod storage;
 mod upstream;
 
-pub type DnsError = Box<dyn std::error::Error + Send + Sync>;
-type DnsResult<T> = Result<T, DnsError>;
+pub mod error;
+pub use error::{DnsError, DnsResult, UpstreamConfigError};
 
 pub struct DnsService {
     config: DnsConfig,
@@ -138,12 +138,10 @@ mod tests {
             record_database: Some(dir.path().to_owned()),
             ..Default::default()
         };
-        assert!(
-            service
-                .handle(UpdateConfig { config: bad }, &mut ctx)
-                .await
-                .is_err()
-        );
+        assert!(matches!(
+            service.handle(UpdateConfig { config: bad }, &mut ctx).await,
+            Err(DnsError::Database(_))
+        ));
         assert_eq!(service.config, config);
         drop(service);
         let mut reopened = DnsService::default();

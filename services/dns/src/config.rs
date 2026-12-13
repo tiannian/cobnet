@@ -1,3 +1,4 @@
+use crate::UpstreamConfigError;
 use clap::Parser;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
@@ -21,40 +22,41 @@ pub enum UpstreamDnsServer {
 }
 
 impl FromStr for UpstreamDnsServer {
-    type Err = &'static str;
+    type Err = UpstreamConfigError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let (scheme, endpoint) = value.split_once("://").ok_or("missing DNS scheme")?;
-        let address = |s: &str| s.parse::<SocketAddr>().map_err(|_| "expected IP:port");
+        let (scheme, endpoint) = value
+            .split_once("://")
+            .ok_or(UpstreamConfigError::MissingScheme)?;
         match scheme {
-            "udp" => Ok(Self::Udp(address(endpoint)?)),
-            "tcp" => Ok(Self::Tcp(address(endpoint)?)),
+            "udp" => Ok(Self::Udp(endpoint.parse()?)),
+            "tcp" => Ok(Self::Tcp(endpoint.parse()?)),
             "https" => {
-                let uri = value.parse::<http::Uri>().map_err(|_| "invalid DoH URL")?;
+                let uri = value.parse::<http::Uri>()?;
                 if uri.host().is_none_or(str::is_empty) || value.contains('#') {
-                    return Err("expected an HTTPS URL without a fragment");
+                    return Err(UpstreamConfigError::InvalidHttpsEndpoint);
                 }
                 Ok(Self::Doh { url: value.into() })
             }
             "tls" => {
                 let (addr, name) = endpoint
                     .split_once('#')
-                    .ok_or("expected tls://IP:port#hostname")?;
+                    .ok_or(UpstreamConfigError::MissingHostname)?;
                 if name.is_empty() || name.contains(['#', '/', ' ']) {
-                    return Err("invalid TLS server name");
+                    return Err(UpstreamConfigError::InvalidHostname);
                 }
                 Ok(Self::Dot {
-                    address: address(addr)?,
+                    address: addr.parse()?,
                     server_name: name.into(),
                 })
             }
-            _ => Err("expected udp://, tcp://, https:// or tls://"),
+            _ => Err(UpstreamConfigError::UnsupportedScheme),
         }
     }
 }
 
 impl TryFrom<String> for UpstreamDnsServer {
-    type Error = &'static str;
+    type Error = UpstreamConfigError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         value.parse()
@@ -134,7 +136,10 @@ mod tests {
             DnsConfig::default().merge(file).merge(clear),
             DnsConfig::default()
         );
-        assert!("tls://192.0.2.1:853".parse::<UpstreamDnsServer>().is_err());
+        assert!(matches!(
+            "tls://192.0.2.1:853".parse::<UpstreamDnsServer>(),
+            Err(UpstreamConfigError::MissingHostname)
+        ));
     }
 
     #[test]
