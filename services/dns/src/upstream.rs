@@ -97,73 +97,22 @@ impl Upstream {
     ) -> DnsResult<Vec<DnsRecord>> {
         use UpstreamDnsServer::*;
         let bytes = request.to_vec()?;
-        let mut response = match server {
-            Udp(addr) => self.udp(*addr, request, &bytes).await?,
+        let response = match server {
+            Udp(addr) => {
+                let response = self.udp(*addr, request, &bytes).await?;
+                if response.truncated() {
+                    framed(TcpStream::connect(addr).await?, &bytes).await?
+                } else {
+                    response
+                }
+            }
             Tcp(addr) => framed(TcpStream::connect(addr).await?, &bytes).await?,
             Dot {
                 address,
                 server_name,
-            } => {
-                let connector = match &mut self.tls {
-                    Some(connector) => connector,
-                    slot @ None => {
-                        let roots = RootCertStore::from_iter(
-                            webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
-                        );
-                        // Match reqwest’s ring provider for conventional TLS 1.2 and 1.3.
-                        #[allow(deprecated)]
-                        let config = ClientConfig::builder_with_provider(Arc::new(
-                            tokio_rustls::rustls::crypto::ring::default_provider(),
-                        ))
-                        .with_safe_default_protocol_versions()?
-                        .with_root_certificates(roots)
-                        .with_no_client_auth();
-                        slot.insert(TlsConnector::from(Arc::new(config)))
-                    }
-                };
-                let stream = connector
-                    .connect(
-                        server_name.clone().try_into()?,
-                        TcpStream::connect(address).await?,
-                    )
-                    .await?;
-                framed(stream, &bytes).await?
-            }
-            Doh { url } => {
-                if self.http.is_none() {
-                    self.http = Some(
-                        reqwest::Client::builder()
-                            .https_only(true)
-                            .redirect(reqwest::redirect::Policy::none())
-                            .build()?,
-                    );
-                }
-                let mut res = self
-                    .http
-                    .as_ref()
-                    .unwrap()
-                    .post(url)
-                    .header("Content-Type", "application/dns-message")
-                    .header("Accept", "application/dns-message")
-                    .body(bytes.clone())
-                    .send()
-                    .await?
-                    .error_for_status()?;
-                let mut body = Vec::new();
-                while let Some(chunk) = res.chunk().await? {
-                    if body.len() + chunk.len() > 65535 {
-                        return Err(DnsError::MessageTooLarge);
-                    }
-                    body.extend_from_slice(&chunk);
-                }
-                Message::from_vec(&body)?
-            }
+            } => self.dot(*address, server_name, &bytes).await?,
+            Doh { url } => self.doh(url, bytes).await?,
         };
-        if let Udp(addr) = server
-            && response.truncated()
-        {
-            response = framed(TcpStream::connect(addr).await?, &bytes).await?;
-        }
         if !matches_request(request, &response) || response.truncated() {
             return Err(DnsError::InvalidResponse);
         }
@@ -183,6 +132,65 @@ impl Upstream {
                 data: r.data().to_string(),
             })
             .collect())
+    }
+
+    async fn dot(
+        &mut self,
+        address: SocketAddr,
+        server_name: &str,
+        bytes: &[u8],
+    ) -> DnsResult<Message> {
+        let connector = match &mut self.tls {
+            Some(connector) => connector,
+            slot @ None => {
+                let roots =
+                    RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+                // Match reqwest’s ring provider for conventional TLS 1.2 and 1.3.
+                #[allow(deprecated)]
+                let config = ClientConfig::builder_with_provider(Arc::new(
+                    tokio_rustls::rustls::crypto::ring::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+                slot.insert(TlsConnector::from(Arc::new(config)))
+            }
+        };
+        let stream = connector
+            .connect(
+                server_name.to_owned().try_into()?,
+                TcpStream::connect(address).await?,
+            )
+            .await?;
+        framed(stream, bytes).await
+    }
+
+    async fn doh(&mut self, url: &str, bytes: Vec<u8>) -> DnsResult<Message> {
+        let client = match &mut self.http {
+            Some(client) => client,
+            slot @ None => slot.insert(
+                reqwest::Client::builder()
+                    .https_only(true)
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()?,
+            ),
+        };
+        let mut res = client
+            .post(url)
+            .header("Content-Type", "application/dns-message")
+            .header("Accept", "application/dns-message")
+            .body(bytes)
+            .send()
+            .await?
+            .error_for_status()?;
+        let mut body = Vec::new();
+        while let Some(chunk) = res.chunk().await? {
+            if body.len() + chunk.len() > 65535 {
+                return Err(DnsError::MessageTooLarge);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(Message::from_vec(&body)?)
     }
 
     async fn udp(
