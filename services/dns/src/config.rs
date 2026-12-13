@@ -85,10 +85,12 @@ pub struct DnsConfig {
     #[arg(long, env = "DNS_UPSTREAM_DNS_SERVERS", value_delimiter = ',')]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upstream_dns_servers: Option<Vec<UpstreamDnsServer>>,
+
     /// Path to the redb file containing local DNS records.
     #[arg(long, env = "DNS_RECORD_DATABASE")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_database: Option<PathBuf>,
+
     /// Maximum cached upstream answer sets. Zero disables caching.
     #[arg(long, env = "DNS_CACHE_SIZE")]
     #[serde(skip_serializing_if = "Option::is_none")]
