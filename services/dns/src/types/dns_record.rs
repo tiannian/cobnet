@@ -20,7 +20,7 @@ pub struct DnsRecord {
 }
 
 impl DnsRecord {
-    pub(crate) fn encode_data(data: &RData) -> Result<Bytes, ProtoError> {
+    fn encode_data(data: &RData) -> Result<Bytes, ProtoError> {
         let mut bytes = Vec::new();
         let mut encoder = BinEncoder::new(&mut bytes);
         // Even two names in a single SOA must not reference one another.
