@@ -20,6 +20,8 @@ impl Handler<UpdateConfig> for DnsService {
         if next.upstream_dns_servers != self.config.upstream_dns_servers
             || next.record_database != self.config.record_database
         {
+            self.upstream
+                .retain_servers(next.upstream_dns_servers.as_deref().unwrap_or_default());
             self.cache = Default::default();
         }
         self.cache.resize(next.cache_size.unwrap());
