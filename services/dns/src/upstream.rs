@@ -1,7 +1,11 @@
 use crate::DnsError;
 use crate::{DnsRecord, DnsResult, QueryRecord, UpstreamDnsServer};
 use hickory_proto::op::{Message, MessageType, Query, ResponseCode};
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpStream, UdpSocket},
@@ -19,9 +23,11 @@ pub(crate) struct Upstream {
     clients: Vec<UpstreamClient>,
 }
 
+// One idle connection per transport. Concurrent queries take exclusive ownership
+// or open another connection. No lock is held during network I/O.
 enum UpstreamClient {
     Udp {
-        socket: Option<UdpSocket>,
+        socket: Mutex<Option<UdpSocket>>,
         fallback: StreamClient,
     },
 
@@ -43,7 +49,7 @@ impl Upstream {
         Ok(Self { clients })
     }
 
-    pub async fn query(&mut self, key: &QueryRecord) -> DnsResult<Vec<DnsRecord>> {
+    pub async fn query(&self, key: &QueryRecord) -> DnsResult<Vec<DnsRecord>> {
         if self.clients.is_empty() {
             return Ok(vec![]);
         }
@@ -52,7 +58,7 @@ impl Upstream {
             .set_recursion_desired(true)
             .add_query(Query::try_from(key)?);
         let mut last = Ok(vec![]);
-        for client in &mut self.clients {
+        for client in &self.clients {
             request.set_id(rand::random());
             last = timeout(QUERY_TIMEOUT, client.exchange(&request))
                 .await
@@ -69,7 +75,7 @@ impl UpstreamClient {
     async fn new(server: &UpstreamDnsServer) -> DnsResult<Self> {
         Ok(match server {
             UpstreamDnsServer::Udp(address) => Self::Udp {
-                socket: open_udp(*address).await.ok(),
+                socket: Mutex::new(open_udp(*address).await.ok()),
                 fallback: StreamClient::tcp(*address),
             },
             UpstreamDnsServer::Tcp(address) => {
@@ -91,7 +97,7 @@ impl UpstreamClient {
         })
     }
 
-    async fn exchange(&mut self, request: &Message) -> DnsResult<Vec<DnsRecord>> {
+    async fn exchange(&self, request: &Message) -> DnsResult<Vec<DnsRecord>> {
         let bytes = request.to_vec()?;
         let response = match self {
             Self::Udp { socket, fallback } => {
@@ -147,7 +153,7 @@ impl DnsStream for tokio_rustls::client::TlsStream<TcpStream> {}
 struct StreamClient {
     address: SocketAddr,
     tls: Option<(TlsConnector, ServerName<'static>)>,
-    stream: Option<Box<dyn DnsStream>>,
+    stream: Mutex<Option<Box<dyn DnsStream>>>,
 }
 
 impl StreamClient {
@@ -155,7 +161,7 @@ impl StreamClient {
         Self {
             address,
             tls: None,
-            stream: None,
+            stream: Mutex::default(),
         }
     }
 
@@ -167,20 +173,21 @@ impl StreamClient {
         Ok(Box::new(tcp))
     }
 
-    async fn preconnect(mut self) -> Self {
+    async fn preconnect(self) -> Self {
         // An unavailable upstream must not prevent local DNS service startup.
         if let Ok(Ok(stream)) = timeout(PRECONNECT_TIMEOUT, self.connect()).await {
-            self.stream = Some(stream);
+            *self.stream.lock().unwrap() = Some(stream);
         }
         self
     }
 
-    async fn exchange(&mut self, request: &Message, bytes: &[u8]) -> DnsResult<Message> {
+    async fn exchange(&self, request: &Message, bytes: &[u8]) -> DnsResult<Message> {
         // Keep the stream out of the client while a frame is in flight. On
         // cancellation a partially read or written stream must be dropped.
         let mut retried = false;
         loop {
-            let mut stream = match self.stream.take() {
+            let idle = self.stream.lock().unwrap().take();
+            let mut stream = match idle {
                 Some(stream) => stream,
                 None => self.connect().await?,
             };
@@ -191,7 +198,7 @@ impl StreamClient {
                     if !matches_request(request, &response) || response.truncated() {
                         return Err(DnsError::InvalidResponse);
                     }
-                    self.stream = Some(stream);
+                    *self.stream.lock().unwrap() = Some(stream);
                     return Ok(response);
                 }
             }
@@ -211,12 +218,13 @@ async fn open_udp(addr: SocketAddr) -> DnsResult<UdpSocket> {
 }
 
 async fn udp(
-    slot: &mut Option<UdpSocket>,
+    slot: &Mutex<Option<UdpSocket>>,
     addr: SocketAddr,
     request: &Message,
     bytes: &[u8],
 ) -> DnsResult<Message> {
-    let socket = match slot.take() {
+    let idle = slot.lock().unwrap().take();
+    let socket = match idle {
         Some(socket) => socket,
         None => open_udp(addr).await?,
     };
@@ -227,7 +235,7 @@ async fn udp(
         if let Ok(response) = Message::from_vec(&buf[..n])
             && matches_request(request, &response)
         {
-            *slot = Some(socket);
+            *slot.lock().unwrap() = Some(socket);
             return Ok(response);
         }
     }
@@ -291,18 +299,20 @@ mod tests {
     async fn reuses_udp_socket_and_ignores_unrelated_replies() {
         let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let addr = server.local_addr().unwrap();
-        let mut upstream = Upstream::new(&[UpstreamDnsServer::Udp(addr)])
+        let upstream = Upstream::new(&[UpstreamDnsServer::Udp(addr)])
             .await
             .unwrap();
         let mut buf = [0; 512];
-        let UpstreamClient::Udp {
-            socket: Some(socket),
-            ..
-        } = &upstream.clients[0]
-        else {
+        let UpstreamClient::Udp { socket, .. } = &upstream.clients[0] else {
             panic!("missing initial UDP socket")
         };
-        let peer = socket.local_addr().unwrap();
+        let peer = socket
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .local_addr()
+            .unwrap();
         for name in ["first.example.", "second.example."] {
             let key = QueryRecord {
                 name: name.into(),
@@ -348,10 +358,7 @@ mod tests {
         timeout(Duration::from_secs(2), cancel_after_send)
             .await
             .unwrap();
-        assert!(matches!(
-            upstream.clients[0],
-            UpstreamClient::Udp { socket: None, .. }
-        ));
+        assert!(socket.lock().unwrap().is_none());
     }
 
     fn test_key() -> QueryRecord {
@@ -376,7 +383,7 @@ mod tests {
     async fn tcp_preconnect_reuse_and_reconnect() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let server = UpstreamDnsServer::Tcp(listener.local_addr().unwrap());
-        let mut upstream = Upstream::new(&[server]).await.unwrap();
+        let upstream = Upstream::new(&[server]).await.unwrap();
         let (mut stream, _) = timeout(PRECONNECT_TIMEOUT, listener.accept())
             .await
             .unwrap()
@@ -423,7 +430,7 @@ mod tests {
         let _peers = accepted.unwrap();
         let upstream = upstream.unwrap();
         assert!(
-            matches!(&upstream.clients[..], [UpstreamClient::Dot(dot), UpstreamClient::Tcp(tcp)] if dot.stream.is_none() && tcp.stream.is_some())
+            matches!(&upstream.clients[..], [UpstreamClient::Dot(dot), UpstreamClient::Tcp(tcp)] if dot.stream.lock().unwrap().is_none() && tcp.stream.lock().unwrap().is_some())
         );
     }
 
@@ -431,7 +438,7 @@ mod tests {
     async fn timeout_drops_partial_frame_and_fails_over() {
         let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let second = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut upstream = Upstream::new(&[
+        let upstream = Upstream::new(&[
             UpstreamDnsServer::Tcp(first.local_addr().unwrap()),
             UpstreamDnsServer::Tcp(second.local_addr().unwrap()),
         ])
@@ -448,7 +455,7 @@ mod tests {
         .unwrap();
         result.unwrap();
         assert!(
-            matches!(&upstream.clients[0],UpstreamClient::Tcp(client) if client.stream.is_none())
+            matches!(&upstream.clients[0],UpstreamClient::Tcp(client) if client.stream.lock().unwrap().is_none())
         );
     }
 }

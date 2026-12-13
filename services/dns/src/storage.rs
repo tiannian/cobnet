@@ -6,6 +6,7 @@ use tokio::task::spawn_blocking;
 // Postcard encodes enum variants by position. Keep existing variants in order.
 const RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("dns_records_v2");
 
+#[derive(Clone)]
 pub(crate) struct Storage(Arc<Database>);
 
 impl Storage {

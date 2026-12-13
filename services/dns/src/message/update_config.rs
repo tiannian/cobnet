@@ -25,15 +25,17 @@ impl Handler<UpdateConfig> for DnsService {
             self.upstream = crate::upstream::Upstream::new(
                 next.upstream_dns_servers.as_deref().unwrap_or_default(),
             )
-            .await?;
+            .await?
+            .into();
         }
         if let Some(storage) = storage {
             self.storage = storage;
         }
         if servers_changed || database_changed {
             self.cache = Default::default();
+            self.generation = self.generation.wrapping_add(1);
         }
-        self.cache.resize(next.cache_size.unwrap());
+        self.cache.lock().await.resize(next.cache_size.unwrap());
         self.config = next;
         Ok(())
     }

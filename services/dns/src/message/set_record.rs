@@ -21,7 +21,8 @@ impl Handler<SetRecord> for DnsService {
         }
         .normalized();
         self.storage.set(&key, record).await?;
-        self.cache.remove(&key);
+        self.generation = self.generation.wrapping_add(1);
+        self.cache.lock().await.remove(&key);
         Ok(())
     }
 }

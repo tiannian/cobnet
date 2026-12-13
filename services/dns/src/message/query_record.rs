@@ -2,7 +2,8 @@ use crate::DnsResult;
 use crate::{DnsRecord, DnsService, RecordClass, RecordType};
 use async_trait::async_trait;
 use hickory_proto::{ProtoError, op::Query, rr::Name};
-use serviceless::{Context, Handler, Message};
+use serviceless::{Context, Handler, Message, ReplyHandle};
+use std::time::Instant;
 
 #[derive(serde::Serialize, Clone, Debug, Message, PartialEq, Eq, Hash)]
 #[message(result = DnsResult<Vec<DnsRecord>>)]
@@ -34,6 +35,61 @@ impl QueryRecord {
     }
 }
 
+// Bound concurrent lookups and their sockets. At capacity, process one
+// request inline to apply mailbox backpressure without dropping requests.
+const MAX_BACKGROUND_QUERIES: usize = 128;
+
+struct Answer {
+    records: Vec<DnsRecord>,
+    fetched: Option<Instant>,
+}
+
+impl DnsService {
+    fn lookup(&self, key: QueryRecord) -> impl Future<Output = DnsResult<Answer>> + Send + 'static {
+        let storage = self.storage.clone();
+        let cache = self.cache.clone();
+        let upstream = self.upstream.clone();
+        async move {
+            let local = storage.get(&key).await?;
+            drop(storage);
+            if let Some(records) = local {
+                return Ok(Answer {
+                    records,
+                    fetched: None,
+                });
+            }
+            if let Some(records) = cache.lock().await.get(&key, Instant::now()) {
+                return Ok(Answer {
+                    records,
+                    fetched: None,
+                });
+            }
+            let records = upstream.query(&key).await?;
+            Ok(Answer {
+                records,
+                fetched: Some(Instant::now()),
+            })
+        }
+    }
+
+    async fn finish_query(
+        &mut self,
+        key: QueryRecord,
+        generation: u64,
+        answer: DnsResult<Answer>,
+    ) -> DnsResult<Vec<DnsRecord>> {
+        let Answer { records, fetched } = answer?;
+        // A local write or configuration change may have invalidated the cache
+        // while this request was waiting for its upstream.
+        if generation == self.generation
+            && let Some(at) = fetched
+        {
+            self.cache.lock().await.put(key, &records, at);
+        }
+        Ok(records)
+    }
+}
+
 #[async_trait]
 impl Handler<QueryRecord> for DnsService {
     async fn handle(
@@ -42,14 +98,124 @@ impl Handler<QueryRecord> for DnsService {
         _ctx: &mut Context<Self>,
     ) -> DnsResult<Vec<DnsRecord>> {
         let key = message.normalized();
-        if let Some(records) = self.storage.get(&key).await? {
-            return Ok(records);
+        let result = self.lookup(key.clone()).await;
+        self.finish_query(key, self.generation, result).await
+    }
+
+    async fn handle_preferred(
+        &mut self,
+        message: QueryRecord,
+        ctx: &mut Context<Self>,
+        reply: ReplyHandle<QueryRecord>,
+    ) {
+        if reply.is_closed() {
+            return;
         }
-        if let Some(records) = self.cache.get(&key, std::time::Instant::now()) {
-            return Ok(records);
+        if ctx.pending_tasks() >= MAX_BACKGROUND_QUERIES {
+            let _ = reply.send(self.handle(message, ctx).await);
+            return;
         }
-        let records = self.upstream.query(&key).await?;
-        self.cache.put(key, &records, std::time::Instant::now());
-        Ok(records)
+        let key = message.normalized();
+        let generation = self.generation;
+        ctx.spawn_with_commit(self.lookup(key.clone()), move |service, _, result| {
+            Box::pin(async move {
+                let result = service.finish_query(key, generation, result).await;
+                let _ = reply.send(result);
+            })
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DnsConfig, UpdateConfig, UpstreamDnsServer};
+    use hickory_proto::{
+        op::{Message as Packet, MessageType},
+        rr::{RData, Record, rdata::A},
+    };
+    use tokio::{
+        net::UdpSocket,
+        time::{Duration, timeout},
+    };
+
+    async fn receive(socket: &UdpSocket, last: u8) -> (Vec<u8>, std::net::SocketAddr) {
+        let mut buf = [0; 512];
+        let (n, peer) = socket.recv_from(&mut buf).await.unwrap();
+        let mut packet = Packet::from_vec(&buf[..n]).unwrap();
+        let name = packet.queries()[0].name().clone();
+        packet
+            .set_message_type(MessageType::Response)
+            .add_answer(Record::from_rdata(
+                name,
+                60,
+                RData::A(A::new(192, 0, 2, last)),
+            ));
+        (packet.to_vec().unwrap(), peer)
+    }
+
+    #[tokio::test]
+    async fn replies_out_of_order_and_discards_stale_cache_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let service = DnsService::new(DnsConfig {
+            record_database: Some(dir.path().join("dns.redb")),
+            upstream_dns_servers: Some(vec![UpstreamDnsServer::Udp(socket.local_addr().unwrap())]),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let (addr, run) = Context::new(&service).run(service);
+        let task = tokio::spawn(run);
+        let query = |name: &str| QueryRecord {
+            name: name.into(),
+            class: RecordClass::IN,
+            record_type: RecordType::A,
+        };
+        timeout(Duration::from_secs(3), async {
+            let slow = addr.call(query("slow.example"));
+            tokio::pin!(slow);
+            let (late, peer) = tokio::select! {
+                packet = receive(&socket,1) => packet,
+                result = &mut slow => panic!("premature reply: {result:?}"),
+            };
+            let (fast, ()) = tokio::join!(addr.call(query("fast.example")), async {
+                let (packet, other) = receive(&socket, 2).await;
+                assert_ne!(peer, other);
+                socket.send_to(&packet, other).await.unwrap();
+            });
+            let records = fast.unwrap().unwrap();
+            assert_eq!(records[0].data.as_ref(), &[192, 0, 2, 2]);
+            assert_eq!(
+                addr.call(query("FAST.example.")).await.unwrap().unwrap()[0].data,
+                records[0].data
+            );
+            addr.call(UpdateConfig {
+                config: DnsConfig {
+                    record_database: None,
+                    cache_size: None,
+                    upstream_dns_servers: Some(vec![]),
+                },
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            socket.send_to(&late, peer).await.unwrap();
+            assert_eq!(
+                slow.await.unwrap().unwrap()[0].data.as_ref(),
+                &[192, 0, 2, 1]
+            );
+            assert!(
+                addr.call(query("slow.example"))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .is_empty()
+            );
+        })
+        .await
+        .unwrap();
+        addr.close_service();
+        task.await.unwrap();
     }
 }

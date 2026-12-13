@@ -13,11 +13,15 @@ mod upstream;
 pub mod error;
 pub use error::{DnsError, DnsResult, UpstreamConfigError};
 
+use std::sync::Arc;
+use tokio::sync::Mutex;
+
 pub struct DnsService {
     config: DnsConfig,
     storage: storage::Storage,
-    cache: cache::Cache,
-    upstream: upstream::Upstream,
+    cache: Arc<Mutex<cache::Cache>>,
+    generation: u64,
+    upstream: Arc<upstream::Upstream>,
 }
 
 impl DnsService {
@@ -33,8 +37,9 @@ impl DnsService {
         Ok(Self {
             config,
             storage,
-            cache,
-            upstream,
+            cache: Arc::new(Mutex::new(cache)),
+            generation: 0,
+            upstream: Arc::new(upstream),
         })
     }
 }

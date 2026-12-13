@@ -1262,9 +1262,9 @@ dependencies = [
 
 [[package]]
 name = "serviceless"
-version = "0.7.3"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "017420ecf9df51d30dae9122cc885992377c512cfce0aa0126abf421fb27d82d"
+checksum = "e50d224ccbab5c73cc5080cb4636039cc20052dc9e0f375f0652ef992272578d"
 dependencies = [
  "async-trait",
  "serviceless-actor",
@@ -1274,9 +1274,9 @@ dependencies = [
 
 [[package]]
 name = "serviceless-actor"
-version = "0.7.3"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be1adff6d89797403a7685c7dc1d4c3ce182581b38e436eb47f2a8d0b10afd42"
+checksum = "2c29dfd3de53ef148ff7be0ae67374766b983d05dc5ddf7468e8a3ccfb186f4d"
 dependencies = [
  "async-trait",
  "futures-core",
@@ -1288,9 +1288,9 @@ dependencies = [
 
 [[package]]
 name = "serviceless-macros"
-version = "0.7.3"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5ea370fd4575ebc6cea335dbeb91a7a6b66ca2074f77775e1b2546971c7b1b2"
+checksum = "8c6a5f99e3954c48b0926392eb9d4a62b901a91e1d047bb88e4660674ab8c0e0"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -1300,9 +1300,9 @@ dependencies = [
 
 [[package]]
 name = "serviceless-tokio"
-version = "0.7.3"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "722678aeb19775401f0d13dce2c9c9037d1506bc6c401af91d681f8eff27fd51"
+checksum = "456ab02dae3105b9074fc963d00a80f54060f3a8a2af56aebc849ecad8818524"
 dependencies = [
  "async-trait",
  "futures-core",
