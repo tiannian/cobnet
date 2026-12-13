@@ -1,4 +1,4 @@
-use crate::{DnsRecord, DnsService};
+use crate::{DnsRecord, DnsService, RecordClass, RecordType};
 use async_trait::async_trait;
 use serviceless::{Context, Handler, Message};
 
@@ -6,8 +6,8 @@ use serviceless::{Context, Handler, Message};
 #[message(result = Vec<DnsRecord>)]
 pub struct QueryRecord {
     pub name: String,
-    pub record_type: String,
-    pub class: String,
+    pub record_type: RecordType,
+    pub class: RecordClass,
 }
 
 impl QueryRecord {
@@ -16,8 +16,6 @@ impl QueryRecord {
             self.name.pop();
         }
         self.name.make_ascii_lowercase();
-        self.record_type.make_ascii_uppercase();
-        self.class.make_ascii_uppercase();
         self
     }
 }

@@ -15,8 +15,8 @@ impl Handler<SetRecord> for DnsService {
         let record = message.record;
         let key = QueryRecord {
             name: record.name.clone(),
-            record_type: record.record_type.clone(),
-            class: record.class.clone(),
+            record_type: record.record_type,
+            class: record.class,
         }
         .normalized();
         let records = self.records.entry(key).or_default();
@@ -32,21 +32,22 @@ impl Handler<SetRecord> for DnsService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{RecordClass, RecordType};
 
     #[tokio::test]
     async fn queries_record_sets_by_name_type_and_class() {
         let service = DnsService::default();
         let (address, run) = Context::new(&service).run(service);
         let task = tokio::spawn(run);
-        let query = |record_type: &str, class: &str| QueryRecord {
+        let query = |record_type, class| QueryRecord {
             name: "Example.org.".into(),
-            record_type: record_type.into(),
-            class: class.into(),
+            record_type,
+            class,
         };
         let record = |data: &str, ttl| DnsRecord {
             name: "example.org".into(),
-            record_type: "A".into(),
-            class: "IN".into(),
+            record_type: RecordType::A,
+            class: RecordClass::IN,
             ttl,
             data: data.into(),
         };
@@ -59,10 +60,13 @@ mod tests {
             address.call(SetRecord { record: value }).await.unwrap();
         }
         assert_eq!(
-            address.call(query("a", "in")).await.unwrap(),
+            address.call(query(RecordType::A, RecordClass::IN)).await.unwrap(),
             vec![record("192.0.2.1", 300), record("192.0.2.2", 300)]
         );
-        for other in [query("AAAA", "IN"), query("A", "CH")] {
+        for other in [
+            query(RecordType::AAAA, RecordClass::IN),
+            query(RecordType::A, RecordClass::CH),
+        ] {
             assert!(address.call(other).await.unwrap().is_empty());
         }
         address.close_service();
