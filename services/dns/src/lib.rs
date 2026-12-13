@@ -15,32 +15,24 @@ pub use error::{DnsError, DnsResult, UpstreamConfigError};
 
 pub struct DnsService {
     config: DnsConfig,
-    storage: Option<storage::Storage>,
+    storage: storage::Storage,
     cache: cache::Cache,
     upstream: upstream::Upstream,
 }
 
-impl Default for DnsService {
-    fn default() -> Self {
-        let config = DnsConfig::default();
+impl DnsService {
+    /// Open the local record database before accepting messages.
+    pub async fn new(config: DnsConfig) -> DnsResult<Self> {
+        let config = DnsConfig::default().merge(config);
+        let storage = storage::Storage::open(config.record_database.clone().unwrap()).await?;
         let mut cache = cache::Cache::default();
         cache.resize(config.cache_size.unwrap());
-        Self {
+        Ok(Self {
             config,
-            storage: None,
+            storage,
             cache,
             upstream: Default::default(),
-        }
-    }
-}
-
-impl DnsService {
-    async fn database(&mut self) -> DnsResult<&storage::Storage> {
-        if self.storage.is_none() {
-            self.storage =
-                Some(storage::Storage::open(self.config.record_database.clone().unwrap()).await?);
-        }
-        Ok(self.storage.as_ref().unwrap())
+        })
     }
 }
 
@@ -59,6 +51,19 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, UdpSocket},
     };
+
+    #[tokio::test]
+    async fn invalid_database_fails_at_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = DnsConfig {
+            record_database: Some(dir.path().to_owned()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            DnsService::new(config).await,
+            Err(DnsError::Database(_))
+        ));
+    }
 
     #[tokio::test]
     async fn upstream_cache_override_and_reopen() {
@@ -89,17 +94,8 @@ mod tests {
             upstream_dns_servers: Some(vec![UpstreamDnsServer::Udp(addr)]),
             ..Default::default()
         };
-        let mut service = DnsService::default();
+        let mut service = DnsService::new(config.clone()).await.unwrap();
         let mut ctx = Context::new(&service);
-        service
-            .handle(
-                UpdateConfig {
-                    config: config.clone(),
-                },
-                &mut ctx,
-            )
-            .await
-            .unwrap();
         let query = QueryRecord {
             name: "Example.org.".into(),
             class: RecordClass::IN,
@@ -144,12 +140,8 @@ mod tests {
         ));
         assert_eq!(service.config, config);
         drop(service);
-        let mut reopened = DnsService::default();
+        let mut reopened = DnsService::new(config).await.unwrap();
         let mut ctx = Context::new(&reopened);
-        reopened
-            .handle(UpdateConfig { config }, &mut ctx)
-            .await
-            .unwrap();
         assert_eq!(reopened.handle(query, &mut ctx).await.unwrap(), [record]);
     }
 }

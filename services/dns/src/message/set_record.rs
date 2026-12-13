@@ -20,7 +20,7 @@ impl Handler<SetRecord> for DnsService {
             class: record.class,
         }
         .normalized();
-        self.database().await?.set(&key, record).await?;
+        self.storage.set(&key, record).await?;
         self.cache.remove(&key);
         Ok(())
     }
@@ -34,8 +34,12 @@ mod tests {
     #[tokio::test]
     async fn queries_record_sets_by_name_type_and_class() {
         let dir = tempfile::tempdir().unwrap();
-        let mut service = DnsService::default();
-        service.config.record_database = Some(dir.path().join("records.redb"));
+        let service = DnsService::new(crate::DnsConfig {
+            record_database: Some(dir.path().join("records.redb")),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
         let (address, run) = Context::new(&service).run(service);
         let task = tokio::spawn(run);
         let query = |record_type, class| QueryRecord {

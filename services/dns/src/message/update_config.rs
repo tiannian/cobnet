@@ -15,7 +15,7 @@ impl Handler<UpdateConfig> for DnsService {
         let next = self.config.clone().merge(message.config);
         if next.record_database != self.config.record_database {
             self.storage =
-                Some(crate::storage::Storage::open(next.record_database.clone().unwrap()).await?);
+                crate::storage::Storage::open(next.record_database.clone().unwrap()).await?;
         }
         if next.upstream_dns_servers != self.config.upstream_dns_servers
             || next.record_database != self.config.record_database
@@ -35,10 +35,17 @@ mod tests {
 
     #[tokio::test]
     async fn updates_upstreams_and_database_path() {
-        let mut service = DnsService::default();
+        let dir = tempfile::tempdir().unwrap();
+        let initial = dir.path().join("initial.redb");
+        let mut service = DnsService::new(DnsConfig {
+            record_database: Some(initial.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert!(initial.is_file());
         let mut ctx = Context::new(&service);
         let address = "192.0.2.1:53".parse().unwrap();
-        let dir = tempfile::tempdir().unwrap();
         let config = DnsConfig {
             cache_size: Some(10),
             upstream_dns_servers: Some(vec![
@@ -59,6 +66,7 @@ mod tests {
             config: config.clone(),
         };
         service.handle(update, &mut ctx).await.unwrap();
+        assert!(config.record_database.as_ref().unwrap().is_file());
         assert_eq!(service.config, config);
     }
 }

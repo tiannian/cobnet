@@ -29,7 +29,7 @@ impl Handler<QueryRecord> for DnsService {
         _ctx: &mut Context<Self>,
     ) -> DnsResult<Vec<DnsRecord>> {
         let key = message.normalized();
-        if let Some(records) = self.database().await?.get(&key).await? {
+        if let Some(records) = self.storage.get(&key).await? {
             return Ok(records);
         }
         if let Some(records) = self.cache.get(&key, std::time::Instant::now()) {
