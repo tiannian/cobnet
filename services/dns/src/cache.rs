@@ -1,15 +1,17 @@
 use crate::{DnsRecord, QueryRecord};
 use lru::LruCache;
-use std::{num::NonZeroUsize, time::Instant};
+use std::{
+    num::NonZeroUsize,
+    time::{Duration, Instant},
+};
 
-struct Entry {
-    records: Vec<DnsRecord>,
-    inserted: Instant,
-    lifetime: u32,
+struct CachedRecord {
+    record: DnsRecord,
+    expires_at: Instant,
 }
 
 #[derive(Default)]
-pub(crate) struct Cache(Option<LruCache<QueryRecord, Entry>>);
+pub(crate) struct Cache(Option<LruCache<QueryRecord, Vec<CachedRecord>>>);
 
 impl Cache {
     pub fn resize(&mut self, size: usize) {
@@ -27,30 +29,38 @@ impl Cache {
 
     pub fn get(&mut self, key: &QueryRecord, now: Instant) -> Option<Vec<DnsRecord>> {
         let cache = self.0.as_mut()?;
-        let entry = cache.get(key)?;
-        let age = now.duration_since(entry.inserted).as_secs();
-        if age >= u64::from(entry.lifetime) {
+        let entries = cache.get_mut(key)?;
+        entries.retain(|entry| entry.expires_at > now);
+        if entries.is_empty() {
             cache.pop(key);
             return None;
         }
-        let mut records = entry.records.clone();
-        for record in &mut records {
-            record.ttl -= age as u32;
-        }
-        Some(records)
+        Some(
+            entries
+                .iter()
+                .map(|entry| {
+                    let mut record = entry.record.clone();
+                    record.ttl = entry.expires_at.duration_since(now).as_secs() as u32;
+                    record
+                })
+                .collect(),
+        )
     }
 
-    pub fn put(&mut self, key: QueryRecord, records: &[DnsRecord], inserted: Instant) {
+    pub fn put(&mut self, key: QueryRecord, records: &[DnsRecord], now: Instant) {
         let Some(cache) = &mut self.0 else { return };
-        if let Some(lifetime @ 1..) = records.iter().map(|r| r.ttl).min() {
-            cache.put(
-                key,
-                Entry {
-                    records: records.to_vec(),
-                    inserted,
-                    lifetime,
-                },
-            );
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|r| r.ttl > 0)
+            .map(|record| CachedRecord {
+                record: record.clone(),
+                expires_at: now + Duration::from_secs(u64::from(record.ttl)),
+            })
+            .collect();
+        if entries.is_empty() {
+            cache.pop(&key);
+        } else {
+            cache.put(key, entries);
         }
     }
 }
@@ -59,7 +69,6 @@ impl Cache {
 mod tests {
     use super::*;
     use crate::{RecordClass, RecordType};
-    use std::time::Duration;
 
     #[test]
     fn lru_expiry_and_resize() {
@@ -78,7 +87,7 @@ mod tests {
             data: "192.0.2.1".into(),
             ttl,
         };
-        cache.put(key("a"), &[record(10), record(5)], now);
+        cache.put(key("a"), &[record(10), record(5), record(0)], now);
         cache.put(key("b"), &[record(10)], now);
         assert_eq!(
             cache.get(&key("a"), now + Duration::from_secs(2)).unwrap(),
@@ -86,7 +95,15 @@ mod tests {
         );
         cache.put(key("c"), &[record(10)], now);
         assert!(cache.get(&key("b"), now).is_none());
-        assert!(cache.get(&key("a"), now + Duration::from_secs(5)).is_none());
+        assert_eq!(
+            cache.get(&key("a"), now + Duration::from_secs(5)).unwrap(),
+            [record(5)]
+        );
+        assert!(
+            cache
+                .get(&key("a"), now + Duration::from_secs(10))
+                .is_none()
+        );
         cache.put(key("d"), &[record(0)], now);
         assert!(cache.get(&key("d"), now).is_none());
         cache.put(key("e"), &[record(10)], now);
