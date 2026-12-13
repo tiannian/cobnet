@@ -113,7 +113,11 @@ impl UpstreamClient {
             ResponseCode::NoError => (),
             code => return Err(DnsError::Upstream(code)),
         }
-        Ok(response.answers().iter().map(DnsRecord::from).collect())
+        Ok(response
+            .answers()
+            .iter()
+            .map(DnsRecord::try_from)
+            .collect::<Result<_, _>>()?)
     }
 }
 

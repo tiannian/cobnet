@@ -47,19 +47,15 @@ mod tests {
             record_type,
             class,
         };
-        let record = |data: &str, ttl| DnsRecord {
+        let record = |last: u8, ttl| DnsRecord {
             name: "example.org".into(),
             record_type: RecordType::A,
             class: RecordClass::IN,
             ttl,
-            data: data.into(),
+            data: bytes::Bytes::from(vec![192, 0, 2, last]),
         };
 
-        for value in [
-            record("192.0.2.1", 60),
-            record("192.0.2.2", 60),
-            record("192.0.2.1", 300),
-        ] {
+        for value in [record(1, 60), record(2, 60), record(1, 300)] {
             address
                 .call(SetRecord { record: value })
                 .await
@@ -72,7 +68,7 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap(),
-            vec![record("192.0.2.1", 300), record("192.0.2.2", 300)]
+            vec![record(1, 300), record(2, 300)]
         );
         for other in [
             query(RecordType::AAAA, RecordClass::IN),

@@ -84,7 +84,7 @@ mod tests {
             name: "a".into(),
             record_type: RecordType::A,
             class: RecordClass::IN,
-            data: "192.0.2.1".into(),
+            data: bytes::Bytes::from_static(&[192, 0, 2, 1]),
             ttl,
         };
         cache.put(key("a"), &[record(10), record(5), record(0)], now);

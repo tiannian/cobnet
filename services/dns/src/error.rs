@@ -6,6 +6,13 @@ pub type DnsResult<T> = Result<T, DnsError>;
 
 #[derive(Debug, Error)]
 pub enum DnsError {
+    #[error("cannot migrate legacy DNS record {name} ({record_type:?}): {source}")]
+    LegacyRecord {
+        name: String,
+        record_type: crate::RecordType,
+        source: Box<hickory_proto::serialize::txt::ParseError>,
+    },
+
     #[error("failed to open DNS database: {0}")]
     Database(#[from] redb::DatabaseError),
 

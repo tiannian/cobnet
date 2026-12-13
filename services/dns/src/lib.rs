@@ -109,7 +109,7 @@ mod tests {
             .await
             .unwrap()
             .remove(0);
-        assert_eq!(record.data, "192.0.2.1");
+        assert_eq!(record.data.as_ref(), &[192, 0, 2, 1]);
         server.await.unwrap();
         assert_eq!(
             service
@@ -119,7 +119,7 @@ mod tests {
                 .data,
             record.data
         );
-        record.data = "192.0.2.2".into();
+        record.data = bytes::Bytes::from_static(&[192, 0, 2, 2]);
         service
             .handle(
                 SetRecord {
