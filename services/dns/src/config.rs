@@ -9,11 +9,14 @@ use std::str::FromStr;
 #[serde(try_from = "String", into = "String")]
 pub enum UpstreamDnsServer {
     Udp(SocketAddr),
+
     Tcp(SocketAddr),
+
     /// DNS over HTTPS, including the HTTPS scheme and query path.
     Doh {
         url: String,
     },
+
     /// DNS over TLS with a hostname for SNI and certificate verification.
     Dot {
         address: SocketAddr,
