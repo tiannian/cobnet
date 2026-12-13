@@ -1,17 +1,18 @@
+use crate::DnsResult;
 use crate::{DnsRecord, DnsService, QueryRecord};
 use async_trait::async_trait;
 use serviceless::{Context, Handler, Message};
 
 /// Add a value to a record set and apply its TTL to the whole set.
 #[derive(Message)]
-#[message(result = ())]
+#[message(result = DnsResult<()>)]
 pub struct SetRecord {
     pub record: DnsRecord,
 }
 
 #[async_trait]
 impl Handler<SetRecord> for DnsService {
-    async fn handle(&mut self, message: SetRecord, _ctx: &mut Context<Self>) {
+    async fn handle(&mut self, message: SetRecord, _ctx: &mut Context<Self>) -> DnsResult<()> {
         let record = message.record;
         let key = QueryRecord {
             name: record.name.clone(),
@@ -19,13 +20,9 @@ impl Handler<SetRecord> for DnsService {
             class: record.class,
         }
         .normalized();
-        let records = self.records.entry(key).or_default();
-        for existing in records.iter_mut() {
-            existing.ttl = record.ttl;
-        }
-        if !records.iter().any(|existing| existing.data == record.data) {
-            records.push(record);
-        }
+        self.database().await?.set(&key, record).await?;
+        self.cache.remove(&key);
+        Ok(())
     }
 }
 
@@ -36,7 +33,9 @@ mod tests {
 
     #[tokio::test]
     async fn queries_record_sets_by_name_type_and_class() {
-        let service = DnsService::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut service = DnsService::default();
+        service.config.record_database = Some(dir.path().join("records.redb"));
         let (address, run) = Context::new(&service).run(service);
         let task = tokio::spawn(run);
         let query = |record_type, class| QueryRecord {
@@ -57,17 +56,25 @@ mod tests {
             record("192.0.2.2", 60),
             record("192.0.2.1", 300),
         ] {
-            address.call(SetRecord { record: value }).await.unwrap();
+            address
+                .call(SetRecord { record: value })
+                .await
+                .unwrap()
+                .unwrap();
         }
         assert_eq!(
-            address.call(query(RecordType::A, RecordClass::IN)).await.unwrap(),
+            address
+                .call(query(RecordType::A, RecordClass::IN))
+                .await
+                .unwrap()
+                .unwrap(),
             vec![record("192.0.2.1", 300), record("192.0.2.2", 300)]
         );
         for other in [
             query(RecordType::AAAA, RecordClass::IN),
             query(RecordType::A, RecordClass::CH),
         ] {
-            assert!(address.call(other).await.unwrap().is_empty());
+            assert!(address.call(other).await.unwrap().unwrap().is_empty());
         }
         address.close_service();
         task.await.unwrap();

@@ -1,8 +1,8 @@
 use clap::Parser;
 use serde::{Deserialize, Serialize};
-use std::str::FromStr;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::str::FromStr;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -37,7 +37,9 @@ impl FromStr for UpstreamDnsServer {
                 Ok(Self::Doh { url: value.into() })
             }
             "tls" => {
-                let (addr, name) = endpoint.split_once('#').ok_or("expected tls://IP:port#hostname")?;
+                let (addr, name) = endpoint
+                    .split_once('#')
+                    .ok_or("expected tls://IP:port#hostname")?;
                 if name.is_empty() || name.contains(['#', '/', ' ']) {
                     return Err("invalid TLS server name");
                 }
@@ -66,7 +68,10 @@ impl From<UpstreamDnsServer> for String {
             Udp(addr) => format!("udp://{addr}"),
             Tcp(addr) => format!("tcp://{addr}"),
             Doh { url } => url,
-            Dot { address, server_name } => format!("tls://{address}#{server_name}"),
+            Dot {
+                address,
+                server_name,
+            } => format!("tls://{address}#{server_name}"),
         }
     }
 }
@@ -82,6 +87,10 @@ pub struct DnsConfig {
     #[arg(long, env = "DNS_RECORD_DATABASE")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_database: Option<PathBuf>,
+    /// Maximum cached upstream answer sets. Zero disables caching.
+    #[arg(long, env = "DNS_CACHE_SIZE")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_size: Option<usize>,
 }
 
 impl Default for DnsConfig {
@@ -89,6 +98,7 @@ impl Default for DnsConfig {
         Self {
             upstream_dns_servers: Some(Vec::new()),
             record_database: Some("dns.redb".into()),
+            cache_size: Some(4096),
         }
     }
 }
@@ -101,6 +111,7 @@ impl DnsConfig {
         Self {
             upstream_dns_servers: overrides.upstream_dns_servers.or(self.upstream_dns_servers),
             record_database: overrides.record_database.or(self.record_database),
+            cache_size: overrides.cache_size.or(self.cache_size),
         }
     }
 }
@@ -119,7 +130,10 @@ mod tests {
         let json = serde_json::to_string(&file).unwrap();
         assert_eq!(serde_json::from_str::<DnsConfig>(&json).unwrap(), file);
         let clear = serde_json::from_str(r#"{"upstream_dns_servers":[]}"#).unwrap();
-        assert_eq!(DnsConfig::default().merge(file).merge(clear), DnsConfig::default());
+        assert_eq!(
+            DnsConfig::default().merge(file).merge(clear),
+            DnsConfig::default()
+        );
         assert!("tls://192.0.2.1:853".parse::<UpstreamDnsServer>().is_err());
     }
 
@@ -131,7 +145,11 @@ mod tests {
                 .args(["--exact", "config::tests::cli_overrides_env_and_file"])
                 .env("COBNET_DNS_TEST_CHILD", "1")
                 .env("DNS_RECORD_DATABASE", "env.redb")
-                .env("DNS_UPSTREAM_DNS_SERVERS", "udp://192.0.2.1:53,tcp://192.0.2.2:53")
+                .env("DNS_CACHE_SIZE", "17")
+                .env(
+                    "DNS_UPSTREAM_DNS_SERVERS",
+                    "udp://192.0.2.1:53,tcp://192.0.2.2:53",
+                )
                 .status()
                 .unwrap();
             assert!(status.success());
@@ -140,17 +158,21 @@ mod tests {
 
         let file: DnsConfig = serde_json::from_str(r#"{"record_database":"file.redb"}"#).unwrap();
         let env = file.clone().merge(DnsConfig::parse_from(["dns"]));
+        assert_eq!(env.cache_size, Some(17));
         assert_eq!(env.record_database, Some("env.redb".into()));
         assert_eq!(env.upstream_dns_servers.unwrap().len(), 2);
 
         let cli = DnsConfig::parse_from([
             "dns",
+            "--cache-size",
+            "0",
             "--record-database",
             "dns.redb",
             "--upstream-dns-servers",
             "https://dns.example.org/dns-query",
         ]);
         let merged = file.merge(cli);
+        assert_eq!(merged.cache_size, Some(0));
         assert_eq!(merged.record_database, Some("dns.redb".into()));
         assert!(matches!(
             merged.upstream_dns_servers.as_deref(),

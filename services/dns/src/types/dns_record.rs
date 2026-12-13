@@ -1,6 +1,6 @@
 use super::{RecordClass, RecordType};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct DnsRecord {
     pub name: String,
     pub record_type: RecordType,

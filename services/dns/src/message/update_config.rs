@@ -1,17 +1,30 @@
+use crate::DnsResult;
 use crate::{DnsConfig, DnsService};
 use async_trait::async_trait;
 use serviceless::{Context, Handler, Message};
 
 #[derive(Message)]
-#[message(result = ())]
+#[message(result = DnsResult<()>)]
 pub struct UpdateConfig {
     pub config: DnsConfig,
 }
 
 #[async_trait]
 impl Handler<UpdateConfig> for DnsService {
-    async fn handle(&mut self, message: UpdateConfig, _ctx: &mut Context<Self>) {
-        self.config = std::mem::take(&mut self.config).merge(message.config);
+    async fn handle(&mut self, message: UpdateConfig, _ctx: &mut Context<Self>) -> DnsResult<()> {
+        let next = self.config.clone().merge(message.config);
+        if next.record_database != self.config.record_database {
+            self.storage =
+                Some(crate::storage::Storage::open(next.record_database.clone().unwrap()).await?);
+        }
+        if next.upstream_dns_servers != self.config.upstream_dns_servers
+            || next.record_database != self.config.record_database
+        {
+            self.cache = Default::default();
+        }
+        self.cache.resize(next.cache_size.unwrap());
+        self.config = next;
+        Ok(())
     }
 }
 
@@ -25,7 +38,9 @@ mod tests {
         let mut service = DnsService::default();
         let mut ctx = Context::new(&service);
         let address = "192.0.2.1:53".parse().unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let config = DnsConfig {
+            cache_size: Some(10),
             upstream_dns_servers: Some(vec![
                 UpstreamDnsServer::Udp(address),
                 UpstreamDnsServer::Tcp(address),
@@ -37,13 +52,13 @@ mod tests {
                     server_name: "dns.example.org".into(),
                 },
             ]),
-            record_database: Some("data/records.redb".into()),
+            record_database: Some(dir.path().join("records.redb")),
         };
 
         let update = UpdateConfig {
             config: config.clone(),
         };
-        service.handle(update, &mut ctx).await;
+        service.handle(update, &mut ctx).await.unwrap();
         assert_eq!(service.config, config);
     }
 }
