@@ -92,19 +92,7 @@ impl Upstream {
     ) -> DnsResult<Message> {
         let connector = match &mut self.tls {
             Some(connector) => connector,
-            slot @ None => {
-                let roots =
-                    RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-                // Match reqwest’s ring provider for conventional TLS 1.2 and 1.3.
-                #[allow(deprecated)]
-                let config = ClientConfig::builder_with_provider(Arc::new(
-                    tokio_rustls::rustls::crypto::ring::default_provider(),
-                ))
-                .with_safe_default_protocol_versions()?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-                slot.insert(TlsConnector::from(Arc::new(config)))
-            }
+            slot @ None => slot.insert(TlsConnector::from(Arc::new(tls_config()?))),
         };
         let stream = connector
             .connect(
@@ -118,12 +106,7 @@ impl Upstream {
     async fn doh(&mut self, url: &str, bytes: Vec<u8>) -> DnsResult<Message> {
         let client = match &mut self.http {
             Some(client) => client,
-            slot @ None => slot.insert(
-                reqwest::Client::builder()
-                    .https_only(true)
-                    .redirect(reqwest::redirect::Policy::none())
-                    .build()?,
-            ),
+            slot @ None => slot.insert(doh_client()?),
         };
         let mut res = client
             .post(url)
@@ -178,6 +161,26 @@ impl Upstream {
     }
 }
 
+fn tls_config() -> DnsResult<ClientConfig> {
+    let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let provider = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider();
+    Ok(ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
+}
+
+fn doh_client() -> DnsResult<reqwest::Client> {
+    let mut tls = tls_config()?;
+    // reqwest leaves ALPN negotiation to the supplied rustls configuration.
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(reqwest::Client::builder()
+        .use_preconfigured_tls(tls)
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
+}
+
 fn matches_request(request: &Message, response: &Message) -> bool {
     response.id() == request.id()
         && response.message_type() == MessageType::Response
@@ -203,6 +206,14 @@ async fn framed(
 mod tests {
     use super::*;
     use crate::{RecordClass, RecordType};
+
+    #[tokio::test]
+    async fn builds_encrypted_dns_clients() {
+        let config = tls_config().unwrap();
+        assert!(config.alpn_protocols.is_empty());
+        let _connector = TlsConnector::from(Arc::new(config));
+        doh_client().unwrap();
+    }
 
     #[tokio::test]
     async fn reuses_udp_socket_and_ignores_unrelated_replies() {
