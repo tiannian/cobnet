@@ -48,12 +48,7 @@ impl Handler<QueryRecord> for DnsService {
         if let Some(records) = self.cache.get(&key, std::time::Instant::now()) {
             return Ok(records);
         }
-        let servers = self
-            .config
-            .upstream_dns_servers
-            .as_deref()
-            .unwrap_or_default();
-        let records = self.upstream.query(servers, &key).await?;
+        let records = self.upstream.query(&key).await?;
         self.cache.put(key, &records, std::time::Instant::now());
         Ok(records)
     }

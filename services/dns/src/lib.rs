@@ -27,11 +27,14 @@ impl DnsService {
         let storage = storage::Storage::open(config.record_database.clone().unwrap()).await?;
         let mut cache = cache::Cache::default();
         cache.resize(config.cache_size.unwrap());
+        let upstream =
+            upstream::Upstream::new(config.upstream_dns_servers.as_deref().unwrap_or_default())
+                .await?;
         Ok(Self {
             config,
             storage,
             cache,
-            upstream: Default::default(),
+            upstream,
         })
     }
 }

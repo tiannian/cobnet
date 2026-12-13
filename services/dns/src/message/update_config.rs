@@ -13,15 +13,24 @@ pub struct UpdateConfig {
 impl Handler<UpdateConfig> for DnsService {
     async fn handle(&mut self, message: UpdateConfig, _ctx: &mut Context<Self>) -> DnsResult<()> {
         let next = self.config.clone().merge(message.config);
-        if next.record_database != self.config.record_database {
-            self.storage =
-                crate::storage::Storage::open(next.record_database.clone().unwrap()).await?;
+        let database_changed = next.record_database != self.config.record_database;
+        let servers_changed = next.upstream_dns_servers != self.config.upstream_dns_servers;
+        // Prepare both replacements before changing the running service.
+        let storage = if database_changed {
+            Some(crate::storage::Storage::open(next.record_database.clone().unwrap()).await?)
+        } else {
+            None
+        };
+        if servers_changed {
+            self.upstream = crate::upstream::Upstream::new(
+                next.upstream_dns_servers.as_deref().unwrap_or_default(),
+            )
+            .await?;
         }
-        if next.upstream_dns_servers != self.config.upstream_dns_servers
-            || next.record_database != self.config.record_database
-        {
-            self.upstream
-                .retain_servers(next.upstream_dns_servers.as_deref().unwrap_or_default());
+        if let Some(storage) = storage {
+            self.storage = storage;
+        }
+        if servers_changed || database_changed {
             self.cache = Default::default();
         }
         self.cache.resize(next.cache_size.unwrap());
@@ -47,7 +56,7 @@ mod tests {
         .unwrap();
         assert!(initial.is_file());
         let mut ctx = Context::new(&service);
-        let address = "192.0.2.1:53".parse().unwrap();
+        let address = "127.0.0.1:0".parse().unwrap();
         let config = DnsConfig {
             cache_size: Some(10),
             upstream_dns_servers: Some(vec![
@@ -57,7 +66,7 @@ mod tests {
                     url: "https://dns.example.org/dns-query".into(),
                 },
                 UpstreamDnsServer::Dot {
-                    address: "[2001:db8::1]:853".parse().unwrap(),
+                    address: "[::1]:0".parse().unwrap(),
                     server_name: "dns.example.org".into(),
                 },
             ]),
