@@ -1,6 +1,7 @@
 use crate::DnsResult;
 use crate::{DnsRecord, DnsService, RecordClass, RecordType};
 use async_trait::async_trait;
+use hickory_proto::{ProtoError, op::Query, rr::Name};
 use serviceless::{Context, Handler, Message};
 
 #[derive(serde::Serialize, Clone, Debug, Message, PartialEq, Eq, Hash)]
@@ -9,6 +10,18 @@ pub struct QueryRecord {
     pub name: String,
     pub record_type: RecordType,
     pub class: RecordClass,
+}
+
+impl TryFrom<&QueryRecord> for Query {
+    type Error = ProtoError;
+
+    fn try_from(key: &QueryRecord) -> Result<Self, Self::Error> {
+        let mut name = Name::from_ascii(&key.name)?;
+        name.set_fqdn(true);
+        let mut query = Query::query(name, u16::from(key.record_type).into());
+        query.set_query_class(u16::from(key.class).into());
+        Ok(query)
+    }
 }
 
 impl QueryRecord {
