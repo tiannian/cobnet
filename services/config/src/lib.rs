@@ -1,5 +1,7 @@
+pub mod config;
 pub mod message;
 
+pub use config::Config;
 pub use message::ReloadConfig;
 use serviceless::{Service, service};
 
