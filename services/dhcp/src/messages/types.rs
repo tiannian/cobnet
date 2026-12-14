@@ -5,7 +5,11 @@ use std::time::{Duration, SystemTime};
 pub struct Device {
     /// Administrator-configured name, independent of the client hostname.
     pub name: String,
-    pub mac: [u8; 6],
+    pub macs: Vec<[u8; 6]>,
+    /// Configured DHCPv4 client identifier.
+    pub client_id: Option<Vec<u8>>,
+    /// Configured DHCPv6 unique identifier.
+    pub duid: Option<Vec<u8>>,
 }
 
 /// Optional metadata reported by the DHCP client.
@@ -27,12 +31,18 @@ pub struct ClientInfo {
 }
 
 #[derive(Clone, Debug)]
-pub struct DeviceInfo {
-    pub device: Device,
-    pub client: ClientInfo,
+pub struct AddressInfo {
     pub ip: IpAddr,
     pub is_static: bool,
     pub lease_expires_at: Option<SystemTime>,
+}
+
+#[derive(Clone, Debug)]
+pub struct DeviceInfo {
+    pub device: Device,
+    pub client: ClientInfo,
+    /// Static reservations and dynamic leases for all interfaces.
+    pub addresses: Vec<AddressInfo>,
     pub first_seen: SystemTime,
     pub last_seen: SystemTime,
 }
