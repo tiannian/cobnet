@@ -9,7 +9,7 @@ mod set_static_device;
 mod types;
 mod update_config;
 pub use allocated::Allocated;
-pub use list_device::ListDevice;
+pub use list_device::{DevicePage, ListDevice};
 pub use pre_allocation::PreAllocation;
 pub use set_custom_option::SetCustomOption;
 pub use set_pxe_config::SetPXEConfig;

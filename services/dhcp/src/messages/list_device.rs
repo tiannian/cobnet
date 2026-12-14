@@ -3,10 +3,35 @@ use crate::DHCPService;
 use async_trait::async_trait;
 use serviceless::{Context, Handler, Message};
 
-/// List all known devices, including static and dynamic bindings.
+use std::num::NonZeroUsize;
+use std::ops::Range;
+
+/// List one page of known devices, including static and dynamic bindings.
 #[derive(Clone, Debug, Message)]
-#[message(result = DhcpResult<Vec<DeviceInfo>>)]
-pub struct ListDevice;
+#[message(result = DhcpResult<DevicePage>)]
+pub struct ListDevice {
+    /// One-based page number.
+    pub page: NonZeroUsize,
+    pub page_size: NonZeroUsize,
+}
+
+impl ListDevice {
+    /// Index range in a stable device ordering. Out-of-range pages are empty.
+    pub fn range(&self, total: usize) -> Range<usize> {
+        let size = self.page_size.get();
+        let start = (self.page.get() - 1).saturating_mul(size).min(total);
+        start..start.saturating_add(size).min(total)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DevicePage {
+    pub devices: Vec<DeviceInfo>,
+    /// Number of devices across all pages.
+    pub total: usize,
+    pub page: NonZeroUsize,
+    pub page_size: NonZeroUsize,
+}
 
 #[async_trait]
 impl Handler<ListDevice> for DHCPService {
@@ -14,7 +39,26 @@ impl Handler<ListDevice> for DHCPService {
         &mut self,
         _message: ListDevice,
         _ctx: &mut Context<Self>,
-    ) -> DhcpResult<Vec<DeviceInfo>> {
+    ) -> DhcpResult<DevicePage> {
         Err(DhcpError::NotImplemented)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_ranges_are_bounded_by_total() {
+        let request = |page| ListDevice {
+            page: NonZeroUsize::new(page).unwrap(),
+            page_size: NonZeroUsize::new(10).unwrap(),
+        };
+        assert_eq!(request(1).range(0), 0..0);
+        assert_eq!(request(1).range(23), 0..10);
+        assert_eq!(request(2).range(23), 10..20);
+        assert_eq!(request(3).range(23), 20..23);
+        assert_eq!(request(4).range(23), 23..23);
+        assert_eq!(request(usize::MAX).range(23), 23..23);
     }
 }
