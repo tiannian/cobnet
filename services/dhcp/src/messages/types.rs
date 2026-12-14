@@ -5,11 +5,17 @@ use std::time::{Duration, SystemTime};
 pub struct Device {
     /// Administrator-configured name, independent of the client hostname.
     pub name: String,
-    pub macs: Vec<[u8; 6]>,
+    pub duid: Option<Vec<u8>>,
+    pub interfaces: Vec<NetworkInterface>,
+}
+
+#[derive(Clone, Debug)]
+pub struct NetworkInterface {
+    pub mac: [u8; 6],
     /// Configured DHCPv4 client identifier.
     pub client_id: Option<Vec<u8>>,
-    /// Configured DHCPv6 unique identifier.
-    pub duid: Option<Vec<u8>>,
+    /// DHCPv6 identity association scoped to the device DUID.
+    pub iaid: Option<u32>,
 }
 
 /// Optional metadata reported by the DHCP client.
@@ -18,14 +24,8 @@ pub struct Device {
 pub struct ClientInfo {
     pub hostname: Option<String>,
     pub fqdn: Option<String>,
-    /// Opaque DHCPv4 client identifier.
-    pub client_id: Option<Vec<u8>>,
     pub vendor_class: Option<String>,
     pub user_class: Vec<String>,
-    /// DHCPv6 unique identifier.
-    pub duid: Option<Vec<u8>>,
-    /// DHCPv6 identity association identifier for this binding.
-    pub iaid: Option<u32>,
     /// Client system architecture code for network boot.
     pub architecture: Option<u16>,
 }
@@ -39,9 +39,18 @@ pub struct AddressInfo {
 
 #[derive(Clone, Debug)]
 pub struct DeviceInfo {
-    pub device: Device,
+    pub name: String,
+    pub duid: Option<Vec<u8>>,
+    pub interfaces: Vec<InterfaceInfo>,
+    pub first_seen: SystemTime,
+    pub last_seen: SystemTime,
+}
+
+#[derive(Clone, Debug)]
+pub struct InterfaceInfo {
+    pub interface: NetworkInterface,
     pub client: ClientInfo,
-    /// Static reservations and dynamic leases for all interfaces.
+    /// Static reservations and dynamic leases for this interface.
     pub addresses: Vec<AddressInfo>,
     pub first_seen: SystemTime,
     pub last_seen: SystemTime,
@@ -74,7 +83,11 @@ pub enum IpVersion {
 
 #[derive(Clone, Debug)]
 pub struct AllocationRequest {
-    pub device: Device,
+    /// A DHCPv6 request may arrive without a link-layer address.
+    pub mac: Option<[u8; 6]>,
+    pub client_id: Option<Vec<u8>>,
+    pub duid: Option<Vec<u8>>,
+    pub iaid: Option<u32>,
     pub client: ClientInfo,
     pub version: IpVersion,
     /// Address hints for this IP version. Leave empty for server selection.
