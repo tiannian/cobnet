@@ -2,3 +2,11 @@
 name = "cobnetd"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+clap = "4"
+config = { path = "../../services/config" }
+dns = { path = "../../services/dns" }
+listener = { path = "../../services/listener" }
+serviceless = "0.8.0"
+tokio = { version = "1", features = ["macros", "rt"] }
