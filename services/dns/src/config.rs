@@ -84,6 +84,11 @@ impl From<UpstreamDnsServer> for String {
 /// Parse each source separately so omitted fields leave lower-priority values intact.
 #[derive(Clone, Debug, PartialEq, Eq, Parser, Serialize, Deserialize)]
 pub struct DnsConfig {
+    /// DoH and DoT proxy (http://host:port, socks5://host:port, or direct).
+    #[arg(long, env = "DNS_PROXY", hide_env_values = true)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
+
     /// Comma-separated udp://IP:port, tcp://IP:port, https://host/path or tls://IP:port#host.
     #[arg(long, env = "DNS_UPSTREAM_DNS_SERVERS", value_delimiter = ',')]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -106,6 +111,7 @@ impl Default for DnsConfig {
             upstream_dns_servers: Some(Vec::new()),
             record_database: Some("dns.redb".into()),
             cache_size: Some(4096),
+            proxy: None,
         }
     }
 }
@@ -119,6 +125,7 @@ impl DnsConfig {
             upstream_dns_servers: overrides.upstream_dns_servers.or(self.upstream_dns_servers),
             record_database: overrides.record_database.or(self.record_database),
             cache_size: overrides.cache_size.or(self.cache_size),
+            proxy: overrides.proxy.or(self.proxy),
         }
     }
 }

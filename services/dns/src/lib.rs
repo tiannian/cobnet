@@ -7,6 +7,7 @@ pub use message::{QueryRecord, QueryResult, SetRecord, UpdateConfig};
 use serviceless::{Service, service};
 pub use types::{DnsRecord, RecordClass, RecordType};
 mod cache;
+mod proxy;
 mod storage;
 mod upstream;
 
@@ -28,9 +29,11 @@ impl DnsService {
         let storage = storage::Storage::open(config.record_database.clone().unwrap()).await?;
         let mut cache = cache::Cache::default();
         cache.resize(config.cache_size.unwrap());
-        let upstream =
-            upstream::Upstream::new(config.upstream_dns_servers.as_deref().unwrap_or_default())
-                .await?;
+        let upstream = upstream::Upstream::new(
+            config.upstream_dns_servers.as_deref().unwrap_or_default(),
+            config.proxy.as_deref(),
+        )
+        .await?;
         Ok(Self {
             config,
             storage,

@@ -14,7 +14,8 @@ impl Handler<UpdateConfig> for DnsService {
     async fn handle(&mut self, message: UpdateConfig, _ctx: &mut Context<Self>) -> DnsResult<()> {
         let next = self.config.clone().merge(message.config);
         let database_changed = next.record_database != self.config.record_database;
-        let servers_changed = next.upstream_dns_servers != self.config.upstream_dns_servers;
+        let servers_changed = next.proxy != self.config.proxy
+            || next.upstream_dns_servers != self.config.upstream_dns_servers;
         // Prepare both replacements before changing the running service.
         let storage = if database_changed {
             Some(crate::storage::Storage::open(next.record_database.clone().unwrap()).await?)
@@ -24,6 +25,7 @@ impl Handler<UpdateConfig> for DnsService {
         if servers_changed {
             self.upstream = crate::upstream::Upstream::new(
                 next.upstream_dns_servers.as_deref().unwrap_or_default(),
+                next.proxy.as_deref(),
             )
             .await?;
         }
@@ -60,6 +62,7 @@ mod tests {
         let address = "127.0.0.1:0".parse().unwrap();
         let config = DnsConfig {
             cache_size: Some(10),
+            proxy: Some("direct".into()),
             upstream_dns_servers: Some(vec![
                 UpstreamDnsServer::Udp(address),
                 UpstreamDnsServer::Tcp(address),

@@ -269,6 +269,7 @@ mod tests {
                 config: DnsConfig {
                     record_database: None,
                     cache_size: None,
+                    proxy: None,
                     upstream_dns_servers: Some(vec![]),
                 },
             })
