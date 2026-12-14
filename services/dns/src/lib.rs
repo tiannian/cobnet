@@ -3,7 +3,7 @@ pub mod message;
 pub mod types;
 
 pub use config::{DnsConfig, UpstreamDnsServer};
-pub use message::{QueryRecord, SetRecord, UpdateConfig};
+pub use message::{QueryRecord, QueryResult, SetRecord, UpdateConfig};
 use serviceless::{Service, service};
 pub use types::{DnsRecord, RecordClass, RecordType};
 mod cache;
@@ -110,6 +110,7 @@ mod tests {
             .handle(query.clone(), &mut ctx)
             .await
             .unwrap()
+            .expect_answer()
             .remove(0);
         assert_eq!(record.data.as_ref(), &[192, 0, 2, 1]);
         server.await.unwrap();
@@ -117,7 +118,8 @@ mod tests {
             service
                 .handle(query.clone().normalized(), &mut ctx)
                 .await
-                .unwrap()[0]
+                .unwrap()
+                .expect_answer()[0]
                 .data,
             record.data
         );
@@ -132,7 +134,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            service.handle(query.clone(), &mut ctx).await.unwrap(),
+            service
+                .handle(query.clone(), &mut ctx)
+                .await
+                .unwrap()
+                .expect_answer(),
             [record.clone()]
         );
         let bad = DnsConfig {
@@ -147,6 +153,13 @@ mod tests {
         drop(service);
         let mut reopened = DnsService::new(config).await.unwrap();
         let mut ctx = Context::new(&reopened);
-        assert_eq!(reopened.handle(query, &mut ctx).await.unwrap(), [record]);
+        assert_eq!(
+            reopened
+                .handle(query, &mut ctx)
+                .await
+                .unwrap()
+                .expect_answer(),
+            [record]
+        );
     }
 }

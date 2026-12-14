@@ -18,5 +18,6 @@ cargo run -p cobnetd -- --dns-listen 127.0.0.1:5300 --upstream-dns-servers udp:/
 From another terminal, run `dig @127.0.0.1 -p 5300 example.org A`.
 The listener accepts single-question UDP queries. Large replies are truncated
 at 512 bytes without EDNS or at the advertised limit up to 1232 bytes with EDNS.
-There is no TCP listener. The DNS service currently maps both NXDOMAIN and
-NODATA to an empty record set, so both produce an empty NOERROR reply.
+There is no TCP listener. Upstream NXDOMAIN responses retain their
+response code. A query with no matching records (NODATA) returns NOERROR with
+an empty answer section. Without an upstream, local misses also return NODATA.

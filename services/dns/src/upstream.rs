@@ -1,4 +1,7 @@
-use crate::{DnsError, DnsRecord, DnsResult, QueryRecord, UpstreamConfigError, UpstreamDnsServer};
+use crate::{
+    DnsError, DnsRecord, DnsResult, QueryRecord, QueryResult, UpstreamConfigError,
+    UpstreamDnsServer,
+};
 use futures_util::StreamExt;
 use hickory_resolver::{
     NameServerPool, PoolContext, TlsConfig,
@@ -51,19 +54,23 @@ impl Upstream {
         Ok(Self { pool: Some(pool) })
     }
 
-    pub async fn query(&self, key: &QueryRecord) -> DnsResult<Vec<DnsRecord>> {
+    pub async fn query(&self, key: &QueryRecord) -> DnsResult<QueryResult> {
         let Some(pool) = &self.pool else {
-            return Ok(Vec::new());
+            return Ok(QueryResult::NoData);
         };
         let mut replies = pool.lookup(Query::try_from(key)?, DnsRequestOptions::default());
         match replies.next().await.ok_or(DnsError::MissingResponse)? {
-            Ok(reply) if reply.response_code == ResponseCode::NXDomain => Ok(Vec::new()),
-            Ok(reply) => Ok(reply
-                .answers
-                .iter()
-                .map(DnsRecord::try_from)
-                .collect::<Result<_, _>>()?),
-            Err(error) if error.is_no_records_found() => Ok(Vec::new()),
+            Ok(reply) if reply.response_code == ResponseCode::NXDomain => Ok(QueryResult::NxDomain),
+            Ok(reply) if reply.answers.is_empty() => Ok(QueryResult::NoData),
+            Ok(reply) => Ok(QueryResult::Answer(
+                reply
+                    .answers
+                    .iter()
+                    .map(DnsRecord::try_from)
+                    .collect::<Result<_, _>>()?,
+            )),
+            Err(error) if error.is_nx_domain() => Ok(QueryResult::NxDomain),
+            Err(error) if error.is_no_records_found() => Ok(QueryResult::NoData),
             Err(error) => Err(error.into()),
         }
     }
@@ -164,7 +171,7 @@ mod tests {
         };
         let client = async {
             for _ in 0..3 {
-                assert!(upstream.query(&key()).await.unwrap().is_empty());
+                assert_eq!(upstream.query(&key()).await.unwrap(), QueryResult::NoData);
             }
         };
         timeout(Duration::from_secs(4), async {
@@ -190,7 +197,10 @@ mod tests {
                 reply(&first, ResponseCode::ServFail, None).await;
                 reply(&second, ResponseCode::NoError, Some(2)).await;
             });
-            assert_eq!(result.unwrap()[0].data.as_ref(), &[192, 0, 2, 2]);
+            assert_eq!(
+                result.unwrap().expect_answer()[0].data.as_ref(),
+                &[192, 0, 2, 2]
+            );
         })
         .await
         .unwrap();
@@ -211,8 +221,14 @@ mod tests {
                 (ResponseCode::NoError, Some(2)),
             ] {
                 let (result, ()) = tokio::join!(upstream.query(&query), reply(&socket, code, last));
-                let records = result.unwrap();
-                assert_eq!(records.first().map(|r| r.data[3]), last);
+                let result = result.unwrap();
+                if let Some(last) = last {
+                    assert_eq!(result.expect_answer()[0].data[3], last);
+                } else if code == ResponseCode::NXDomain {
+                    assert_eq!(result, QueryResult::NxDomain);
+                } else {
+                    assert_eq!(result, QueryResult::NoData);
+                }
             }
         })
         .await

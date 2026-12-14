@@ -1,4 +1,4 @@
-use dns::{DnsRecord, DnsService, QueryRecord};
+use dns::{DnsRecord, DnsService, QueryRecord, QueryResult};
 use hickory_proto::{
     op::{Message, MessageType, OpCode, ResponseCode},
     rr::{Name, RData, Record},
@@ -42,15 +42,16 @@ pub async fn respond(request: Message, dns: &ServiceAddress<DnsService>) -> Opti
             record_type: u16::from(question.query_type).into(),
             class: u16::from(question.query_class).into(),
         };
-        let answers = dns
-            .call(query)
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .and_then(|records| records.into_iter().map(decode).collect::<Option<Vec<_>>>());
-        match answers {
-            Some(records) => reply.answers = records,
-            None => reply.metadata.response_code = ResponseCode::ServFail,
+        match dns.call(query).await {
+            Ok(Ok(QueryResult::NxDomain)) => reply.metadata.response_code = ResponseCode::NXDomain,
+            Ok(Ok(QueryResult::NoData)) => {}
+            Ok(Ok(QueryResult::Answer(records))) => {
+                match records.into_iter().map(decode).collect::<Option<Vec<_>>>() {
+                    Some(answers) => reply.answers = answers,
+                    None => reply.metadata.response_code = ResponseCode::ServFail,
+                }
+            }
+            Ok(Err(_)) | Err(_) => reply.metadata.response_code = ResponseCode::ServFail,
         }
     } else {
         reply.metadata.response_code = ResponseCode::FormErr;

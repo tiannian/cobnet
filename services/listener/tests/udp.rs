@@ -107,3 +107,61 @@ async fn serves_dns_and_releases_udp_port() {
         .unwrap();
     UdpSocket::bind(bind).await.unwrap();
 }
+
+#[tokio::test]
+async fn distinguishes_nxdomain_from_nodata_over_udp() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let dns = DnsService::new(DnsConfig {
+        record_database: Some(dir.path().join("dns.redb")),
+        upstream_dns_servers: Some(vec![dns::UpstreamDnsServer::Udp(
+            upstream.local_addr().unwrap(),
+        )]),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let (addr, run_dns) = Context::new(&dns).run(dns);
+    let listener = ListenerService::new(
+        ListenerConfig {
+            dns_listen: Some("127.0.0.1:0".parse().unwrap()),
+        },
+        addr,
+    )
+    .await
+    .unwrap();
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    client
+        .connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (_, run_listener) = Context::new(&listener).run(listener);
+    let mut msg = Message::new(123, MessageType::Query, OpCode::Query);
+    msg.add_query(Query::query(
+        Name::from_ascii("lookup.example.").unwrap(),
+        hickory_proto::rr::RecordType::A,
+    ));
+    let check = async {
+        for code in [ResponseCode::NXDomain, ResponseCode::NoError] {
+            let (reply, ()) = tokio::join!(exchange(&client, &msg), async {
+                let mut buf = [0; 1500];
+                let (len, peer) = upstream.recv_from(&mut buf).await.unwrap();
+                let mut response = Message::from_vec(&buf[..len]).unwrap().into_response();
+                response.metadata.response_code = code;
+                upstream
+                    .send_to(&response.to_vec().unwrap(), peer)
+                    .await
+                    .unwrap();
+            });
+            assert_eq!(reply.metadata.response_code, code);
+            assert_eq!(reply.metadata.id, msg.metadata.id);
+            assert_eq!(reply.queries, msg.queries);
+            assert!(reply.answers.is_empty());
+        }
+    };
+    tokio::select! {
+        result = timeout(Duration::from_secs(5), check) => result.unwrap(),
+        _ = run_dns => panic!("DNS service stopped"),
+        _ = run_listener => panic!("listener stopped"),
+    }
+}

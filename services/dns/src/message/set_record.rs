@@ -68,14 +68,18 @@ mod tests {
                 .call(query(RecordType::A, RecordClass::IN))
                 .await
                 .unwrap()
-                .unwrap(),
+                .unwrap()
+                .expect_answer(),
             vec![record(1, 300), record(2, 300)]
         );
         for other in [
             query(RecordType::AAAA, RecordClass::IN),
             query(RecordType::A, RecordClass::CH),
         ] {
-            assert!(address.call(other).await.unwrap().unwrap().is_empty());
+            assert_eq!(
+                address.call(other).await.unwrap().unwrap(),
+                crate::QueryResult::NoData
+            );
         }
         address.close_service();
         task.await.unwrap();
