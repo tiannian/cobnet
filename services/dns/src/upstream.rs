@@ -1,0 +1,233 @@
+use crate::{DnsError, DnsRecord, DnsResult, QueryRecord, UpstreamConfigError, UpstreamDnsServer};
+use futures_util::StreamExt;
+use hickory_resolver::{
+    NameServerPool, PoolContext, TlsConfig,
+    config::{NameServerConfig, ResolverOpts, ServerOrderingStrategy},
+    net::{runtime::TokioRuntimeProvider, xfer::DnsHandle},
+    proto::op::{DnsRequestOptions, Query, ResponseCode},
+};
+use std::sync::Arc;
+
+// Use the transport pool directly so DnsService owns the only answer cache.
+#[derive(Clone)]
+pub(crate) struct Upstream {
+    pool: Option<NameServerPool<TokioRuntimeProvider>>,
+}
+
+impl Upstream {
+    pub async fn new(servers: &[UpstreamDnsServer]) -> DnsResult<Self> {
+        if servers.is_empty() {
+            return Ok(Self { pool: None });
+        }
+        let mut configs = Vec::new();
+        for server in servers {
+            let (mut config, port) = match server {
+                UpstreamDnsServer::Udp(addr) => {
+                    (NameServerConfig::udp_and_tcp(addr.ip()), addr.port())
+                }
+                UpstreamDnsServer::Tcp(addr) => (NameServerConfig::tcp(addr.ip()), addr.port()),
+                UpstreamDnsServer::Dot {
+                    address,
+                    server_name,
+                } => (
+                    NameServerConfig::tls(address.ip(), server_name.as_str().into()),
+                    address.port(),
+                ),
+                UpstreamDnsServer::Doh { url } => {
+                    configs.extend(https_servers(url).await?);
+                    continue;
+                }
+            };
+            for connection in &mut config.connections {
+                connection.port = port;
+            }
+            configs.push(config);
+        }
+        let mut options = ResolverOpts::default();
+        options.server_ordering_strategy = ServerOrderingStrategy::UserProvidedOrder;
+        options.num_concurrent_reqs = 1;
+        let context = Arc::new(PoolContext::new(options, TlsConfig::new()?));
+        let pool = NameServerPool::from_config(configs, context, TokioRuntimeProvider::default());
+        Ok(Self { pool: Some(pool) })
+    }
+
+    pub async fn query(&self, key: &QueryRecord) -> DnsResult<Vec<DnsRecord>> {
+        let Some(pool) = &self.pool else {
+            return Ok(Vec::new());
+        };
+        let mut replies = pool.lookup(Query::try_from(key)?, DnsRequestOptions::default());
+        match replies.next().await.ok_or(DnsError::MissingResponse)? {
+            Ok(reply) if reply.response_code == ResponseCode::NXDomain => Ok(Vec::new()),
+            Ok(reply) => Ok(reply
+                .answers
+                .iter()
+                .map(DnsRecord::try_from)
+                .collect::<Result<_, _>>()?),
+            Err(error) if error.is_no_records_found() => Ok(Vec::new()),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+async fn https_servers(url: &str) -> DnsResult<Vec<NameServerConfig>> {
+    let uri = url.parse::<http::Uri>().map_err(UpstreamConfigError::Uri)?;
+    let host = uri
+        .host()
+        .filter(|_| uri.scheme_str() == Some("https"))
+        .ok_or(UpstreamConfigError::InvalidHttpsEndpoint)?;
+    let host = host.trim_matches(['[', ']']);
+    let port = uri.port_u16().unwrap_or(443);
+    let path = uri.path_and_query().map(|p| Arc::<str>::from(p.as_str()));
+    let mut configs = Vec::new();
+    for addr in tokio::net::lookup_host((host, port)).await? {
+        let mut config = NameServerConfig::https(addr.ip(), host.into(), path.clone());
+        config.connections[0].port = port;
+        configs.push(config);
+    }
+    if configs.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("no address for DoH host {host}"),
+        )
+        .into());
+    }
+    Ok(configs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RecordClass, RecordType};
+    use hickory_resolver::{
+        config::ProtocolConfig,
+        proto::{
+            op::Message,
+            rr::{RData, Record, rdata::A},
+        },
+    };
+    use tokio::{
+        net::UdpSocket,
+        time::{Duration, timeout},
+    };
+
+    fn key() -> QueryRecord {
+        QueryRecord {
+            name: "example.org".into(),
+            class: RecordClass::IN,
+            record_type: RecordType::A,
+        }
+    }
+
+    async fn reply(socket: &UdpSocket, code: ResponseCode, last: Option<u8>) {
+        let mut buf = [0; 2048];
+        let (n, peer) = socket.recv_from(&mut buf).await.unwrap();
+        let mut response = Message::from_vec(&buf[..n]).unwrap().into_response();
+        response.metadata.response_code = code;
+        if let Some(last) = last {
+            response.add_answer(Record::from_rdata(
+                response.queries[0].name.clone(),
+                60,
+                RData::A(A::new(192, 0, 2, last)),
+            ));
+        }
+        socket
+            .send_to(&response.to_vec().unwrap(), peer)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn reuses_tcp_and_reconnects_after_close() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream = Upstream::new(&[UpstreamDnsServer::Tcp(listener.local_addr().unwrap())])
+            .await
+            .unwrap();
+        let server = async {
+            for count in [2, 1] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                for _ in 0..count {
+                    let mut buf = vec![0; stream.read_u16().await.unwrap() as usize];
+                    stream.read_exact(&mut buf).await.unwrap();
+                    let response = Message::from_vec(&buf)
+                        .unwrap()
+                        .into_response()
+                        .to_vec()
+                        .unwrap();
+                    stream.write_u16(response.len() as u16).await.unwrap();
+                    stream.write_all(&response).await.unwrap();
+                }
+            }
+        };
+        let client = async {
+            for _ in 0..3 {
+                assert!(upstream.query(&key()).await.unwrap().is_empty());
+            }
+        };
+        timeout(Duration::from_secs(4), async {
+            tokio::join!(server, client)
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn fails_over_in_order_on_servfail() {
+        let first = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let second = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let upstream = Upstream::new(&[
+            UpstreamDnsServer::Udp(first.local_addr().unwrap()),
+            UpstreamDnsServer::Udp(second.local_addr().unwrap()),
+        ])
+        .await
+        .unwrap();
+        timeout(Duration::from_secs(3), async {
+            let query = key();
+            let (result, ()) = tokio::join!(upstream.query(&query), async {
+                reply(&first, ResponseCode::ServFail, None).await;
+                reply(&second, ResponseCode::NoError, Some(2)).await;
+            });
+            assert_eq!(result.unwrap()[0].data.as_ref(), &[192, 0, 2, 2]);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn pool_does_not_cache_positive_or_negative_answers() {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let upstream = Upstream::new(&[UpstreamDnsServer::Udp(socket.local_addr().unwrap())])
+            .await
+            .unwrap();
+        let query = key();
+        timeout(Duration::from_secs(3), async {
+            for (code, last) in [
+                (ResponseCode::NoError, Some(1)),
+                (ResponseCode::NXDomain, None),
+                (ResponseCode::NoError, None),
+                (ResponseCode::NoError, Some(2)),
+            ] {
+                let (result, ()) = tokio::join!(upstream.query(&query), reply(&socket, code, last));
+                let records = result.unwrap();
+                assert_eq!(records.first().map(|r| r.data[3]), last);
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn preserves_https_endpoint() {
+        let configs = https_servers("https://[::1]:8443/custom?key=value")
+            .await
+            .unwrap();
+        let connection = &configs[0].connections[0];
+        assert_eq!(connection.port, 8443);
+        assert!(
+            matches!(&connection.protocol,ProtocolConfig::Https{server_name,path} if &**server_name=="::1" && &**path=="/custom?key=value")
+        );
+    }
+}
