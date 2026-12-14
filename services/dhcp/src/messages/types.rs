@@ -77,15 +77,45 @@ pub struct AllocationRequest {
     pub device: Device,
     pub client: ClientInfo,
     pub version: IpVersion,
-    pub requested_ip: Option<IpAddr>,
+    /// Address hints for this IP version. Leave empty for server selection.
+    pub requested_ips: Vec<IpAddr>,
     pub requested_options: Vec<OptionId>,
     pub client_options: Vec<DhcpOption>,
 }
 
 #[derive(Clone, Debug)]
-pub struct Allocation {
+pub struct AllocatedAddress {
     pub ip: IpAddr,
     pub lease: Duration,
+    pub is_static: bool,
+}
+
+/// Network settings shared by all addresses in one allocation.
+///
+/// ```
+/// use dhcp::{AllocatedAddress, Allocation, RouterInfo};
+/// use std::time::Duration;
+///
+/// let allocation = Allocation {
+///     addresses: vec![
+///         AllocatedAddress {
+///             ip: "2001:db8::1".parse().unwrap(),
+///             lease: Duration::from_secs(86400),
+///             is_static: true,
+///         },
+///         AllocatedAddress {
+///             ip: "2001:db8::2".parse().unwrap(),
+///             lease: Duration::from_secs(3600),
+///             is_static: false,
+///         },
+///     ],
+///     router: RouterInfo::default(),
+///     options: vec![],
+/// };
+/// ```
+#[derive(Clone, Debug)]
+pub struct Allocation {
+    pub addresses: Vec<AllocatedAddress>,
     pub router: RouterInfo,
     pub options: Vec<DhcpOption>,
 }
