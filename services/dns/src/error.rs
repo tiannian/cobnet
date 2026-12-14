@@ -1,6 +1,4 @@
-use hickory_proto::op::ResponseCode;
 use thiserror::Error;
-use tokio_rustls::rustls;
 
 pub type DnsResult<T> = Result<T, DnsError>;
 
@@ -30,29 +28,17 @@ pub enum DnsError {
     #[error("DNS network I/O failed: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("upstream DNS request timed out")]
-    Timeout(#[from] tokio::time::error::Elapsed),
-
     #[error("DNS protocol error: {0}")]
-    Protocol(#[from] hickory_proto::ProtoError),
+    Protocol(#[from] hickory_resolver::proto::ProtoError),
 
-    #[error("DoH request failed: {0}")]
-    Http(#[from] reqwest::Error),
+    #[error("upstream DNS error: {0}")]
+    Upstream(#[from] hickory_resolver::net::NetError),
 
-    #[error("invalid DoT server name: {0}")]
-    ServerName(#[from] rustls::pki_types::InvalidDnsNameError),
+    #[error(transparent)]
+    Config(#[from] UpstreamConfigError),
 
-    #[error("TLS configuration failed: {0}")]
-    TlsConfig(#[from] rustls::Error),
-
-    #[error("DNS message exceeds 65535 bytes")]
-    MessageTooLarge,
-
-    #[error("invalid upstream DNS response")]
-    InvalidResponse,
-
-    #[error("DNS upstream returned {0}")]
-    Upstream(ResponseCode),
+    #[error("upstream DNS returned no response")]
+    MissingResponse,
 }
 
 #[derive(Debug, Error)]

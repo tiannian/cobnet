@@ -17,7 +17,7 @@ pub enum UpstreamDnsServer {
         url: String,
     },
 
-    /// DNS over TLS with a hostname for SNI and certificate verification.
+    /// DNS over TLS with a hostname for certificate verification.
     Dot {
         address: SocketAddr,
         server_name: String,

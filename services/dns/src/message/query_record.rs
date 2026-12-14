@@ -1,7 +1,7 @@
 use crate::DnsResult;
 use crate::{DnsRecord, DnsService, RecordClass, RecordType};
 use async_trait::async_trait;
-use hickory_proto::{ProtoError, op::Query, rr::Name};
+use hickory_resolver::proto::{ProtoError, op::Query, rr::Name};
 use serviceless::{Context, Handler, Message, ReplyHandle};
 use std::time::Instant;
 
@@ -125,7 +125,7 @@ impl Handler<QueryRecord> for DnsService {
 mod tests {
     use super::*;
     use crate::{DnsConfig, UpdateConfig, UpstreamDnsServer};
-    use hickory_proto::{
+    use hickory_resolver::proto::{
         op::{Message as Packet, MessageType},
         rr::{RData, Record, rdata::A},
     };
@@ -184,14 +184,13 @@ mod tests {
         let mut buf = [0; 512];
         let (n, peer) = socket.recv_from(&mut buf).await.unwrap();
         let mut packet = Packet::from_vec(&buf[..n]).unwrap();
-        let name = packet.queries()[0].name().clone();
-        packet
-            .set_message_type(MessageType::Response)
-            .add_answer(Record::from_rdata(
-                name,
-                60,
-                RData::A(A::new(192, 0, 2, last)),
-            ));
+        let name = packet.queries[0].name.clone();
+        packet.metadata.message_type = MessageType::Response;
+        packet.add_answer(Record::from_rdata(
+            name,
+            60,
+            RData::A(A::new(192, 0, 2, last)),
+        ));
         (packet.to_vec().unwrap(), peer)
     }
 

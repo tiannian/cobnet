@@ -25,8 +25,7 @@ impl Handler<UpdateConfig> for DnsService {
             self.upstream = crate::upstream::Upstream::new(
                 next.upstream_dns_servers.as_deref().unwrap_or_default(),
             )
-            .await?
-            .into();
+            .await?;
         }
         if let Some(storage) = storage {
             self.storage = storage;
@@ -65,7 +64,7 @@ mod tests {
                 UpstreamDnsServer::Udp(address),
                 UpstreamDnsServer::Tcp(address),
                 UpstreamDnsServer::Doh {
-                    url: "https://dns.example.org/dns-query".into(),
+                    url: "https://127.0.0.1/dns-query".into(),
                 },
                 UpstreamDnsServer::Dot {
                     address: "[::1]:0".parse().unwrap(),

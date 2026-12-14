@@ -13,14 +13,12 @@ mod upstream;
 pub mod error;
 pub use error::{DnsError, DnsResult, UpstreamConfigError};
 
-use std::sync::Arc;
-
 pub struct DnsService {
     config: DnsConfig,
     storage: storage::Storage,
     cache: cache::Cache,
     generation: u64,
-    upstream: Arc<upstream::Upstream>,
+    upstream: upstream::Upstream,
 }
 
 impl DnsService {
@@ -38,7 +36,7 @@ impl DnsService {
             storage,
             cache,
             generation: 0,
-            upstream: Arc::new(upstream),
+            upstream,
         })
     }
 }
@@ -49,7 +47,7 @@ impl Service for DnsService {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hickory_proto::{
+    use hickory_resolver::proto::{
         op::{Message, MessageType},
         rr::{RData, Record, rdata::A},
     };
@@ -82,16 +80,16 @@ mod tests {
             let mut buf = [0; 512];
             let (n, peer) = udp.recv_from(&mut buf).await.unwrap();
             let mut msg = Message::from_vec(&buf[..n]).unwrap();
-            msg.set_message_type(MessageType::Response)
-                .set_truncated(true);
+            msg.metadata.message_type = MessageType::Response;
+            msg.metadata.truncation = true;
             udp.send_to(&msg.to_vec().unwrap(), peer).await.unwrap();
             let (mut stream, _) = tcp.accept().await.unwrap();
             let len = stream.read_u16().await.unwrap() as usize;
             stream.read_exact(&mut buf[..len]).await.unwrap();
             let mut msg = Message::from_vec(&buf[..len]).unwrap();
-            let name = msg.queries()[0].name().clone();
-            msg.set_message_type(MessageType::Response)
-                .add_answer(Record::from_rdata(name, 60, RData::A(A::new(192, 0, 2, 1))));
+            let name = msg.queries[0].name.clone();
+            msg.metadata.message_type = MessageType::Response;
+            msg.add_answer(Record::from_rdata(name, 60, RData::A(A::new(192, 0, 2, 1))));
             let data = msg.to_vec().unwrap();
             stream.write_u16(data.len() as u16).await.unwrap();
             stream.write_all(&data).await.unwrap();

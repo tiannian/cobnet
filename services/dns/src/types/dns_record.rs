@@ -1,6 +1,6 @@
 use super::{RecordClass, RecordType};
 use bytes::Bytes;
-use hickory_proto::{
+use hickory_resolver::proto::{
     ProtoError,
     rr::{RData, Record},
     serialize::binary::{BinEncodable, BinEncoder},
@@ -24,7 +24,7 @@ impl DnsRecord {
         let mut bytes = Vec::new();
         let mut encoder = BinEncoder::new(&mut bytes);
         // Even two names in a single SOA must not reference one another.
-        encoder.set_canonical_names(true);
+        encoder.set_canonical_form(true);
         data.emit(&mut encoder)?;
         Ok(bytes.into())
     }
@@ -35,11 +35,11 @@ impl TryFrom<&Record> for DnsRecord {
 
     fn try_from(record: &Record) -> Result<Self, Self::Error> {
         Ok(Self {
-            name: record.name().to_ascii(),
+            name: record.name.to_ascii(),
             record_type: u16::from(record.record_type()).into(),
-            class: u16::from(record.dns_class()).into(),
-            ttl: record.ttl(),
-            data: Self::encode_data(record.data())?,
+            class: u16::from(record.dns_class).into(),
+            ttl: record.ttl,
+            data: Self::encode_data(&record.data)?,
         })
     }
 }
@@ -47,7 +47,7 @@ impl TryFrom<&Record> for DnsRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hickory_proto::rr::{Name, rdata::SOA};
+    use hickory_resolver::proto::rr::{Name, rdata::SOA};
 
     #[test]
     fn soa_names_are_not_compressed() {
