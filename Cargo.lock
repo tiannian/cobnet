@@ -351,6 +351,9 @@ name = "dhcp"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "clap",
+ "serde",
+ "serde_json",
  "serviceless",
  "thiserror 2.0.21",
 ]

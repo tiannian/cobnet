@@ -1,11 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, SystemTime};
 
-#[derive(Clone, Debug, Default)]
-pub struct DhcpConfig {
-    pub default_lease: Option<Duration>,
-}
-
 #[derive(Clone, Debug)]
 pub struct Device {
     pub name: String,

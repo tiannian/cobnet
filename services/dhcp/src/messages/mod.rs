@@ -1,3 +1,4 @@
+pub use crate::config::DhcpConfig;
 mod allocated;
 mod list_device;
 mod pre_allocation;
