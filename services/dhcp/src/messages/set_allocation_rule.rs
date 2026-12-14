@@ -13,13 +13,13 @@ pub struct Ipv4AllocationRule {
     pub range: Option<RangeInclusive<Ipv4Addr>>,
 }
 
-/// Configure allocation for a device. Omitted address families remain unchanged.
+/// Configure allocation for a server interface. Omitted address families remain unchanged.
 ///
 /// ```
 /// use dhcp::{Ipv4AllocationRule, SetAllocationRule};
 ///
 /// let rule = SetAllocationRule {
-///     device_name: "lan".into(),
+///     interface_name: "br-lan".into(),
 ///     ipv4: Some(Ipv4AllocationRule {
 ///         cidr: "192.0.2.0/24".parse().unwrap(),
 ///         range: Some("192.0.2.10".parse().unwrap()..="192.0.2.100".parse().unwrap()),
@@ -30,9 +30,9 @@ pub struct Ipv4AllocationRule {
 #[derive(Clone, Debug, Message)]
 #[message(result = DhcpResult<()>)]
 pub struct SetAllocationRule {
-    pub device_name: String,
+    pub interface_name: String,
     pub ipv4: Option<Ipv4AllocationRule>,
-    /// IPv6 prefix assigned to this device, including its prefix length.
+    /// IPv6 prefix for this server interface, including its prefix length.
     pub ipv6_prefix: Option<Ipv6Net>,
 }
 

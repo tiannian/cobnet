@@ -1,23 +1,23 @@
-use super::{DhcpError, DhcpResult};
+use super::{ClientInterface, DhcpError, DhcpResult};
 use crate::DHCPService;
 use async_trait::async_trait;
 use serviceless::{Context, Handler, Message};
 use std::net::IpAddr;
 
-/// Reserve IPv4 and IPv6 addresses for one MAC address.
+/// Reserve IPv4 and IPv6 addresses for one client interface.
 ///
 /// ```
-/// use dhcp::SetStaticIp;
+/// use dhcp::{ClientInterface, SetStaticIp};
 ///
 /// let request = SetStaticIp {
-///     mac: [2, 0, 0, 0, 0, 1],
+///     interface: ClientInterface { mac: Some([2, 0, 0, 0, 0, 1]), ..Default::default() },
 ///     ips: vec!["192.0.2.10".parse().unwrap(), "2001:db8::10".parse().unwrap()],
 /// };
 /// ```
 #[derive(Clone, Debug, Message)]
 #[message(result = DhcpResult<()>)]
 pub struct SetStaticIp {
-    pub mac: [u8; 6],
+    pub interface: ClientInterface,
     pub ips: Vec<IpAddr>,
 }
 

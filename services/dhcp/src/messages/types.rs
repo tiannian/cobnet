@@ -1,20 +1,15 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, SystemTime};
 
-#[derive(Clone, Debug)]
-pub struct Device {
-    /// Administrator-configured name, independent of the client hostname.
-    pub name: String,
-    pub duid: Option<Vec<u8>>,
-    pub interfaces: Vec<NetworkInterface>,
-}
-
-#[derive(Clone, Debug)]
-pub struct NetworkInterface {
-    pub mac: [u8; 6],
-    /// Configured DHCPv4 client identifier.
+/// Identifiers available for a client interface.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClientInterface {
+    /// DHCPv6 requests may arrive without a link-layer address.
+    pub mac: Option<[u8; 6]>,
     pub client_id: Option<Vec<u8>>,
-    /// DHCPv6 identity association scoped to the device DUID.
+    /// Multiple interfaces may share the same DHCPv6 client identifier.
+    pub duid: Option<Vec<u8>>,
+    /// Identity association scoped to the DUID.
     pub iaid: Option<u32>,
 }
 
@@ -38,17 +33,8 @@ pub struct AddressInfo {
 }
 
 #[derive(Clone, Debug)]
-pub struct DeviceInfo {
-    pub name: String,
-    pub duid: Option<Vec<u8>>,
-    pub interfaces: Vec<InterfaceInfo>,
-    pub first_seen: SystemTime,
-    pub last_seen: SystemTime,
-}
-
-#[derive(Clone, Debug)]
 pub struct InterfaceInfo {
-    pub interface: NetworkInterface,
+    pub interface: ClientInterface,
     pub client: ClientInfo,
     /// Static reservations and dynamic leases for this interface.
     pub addresses: Vec<AddressInfo>,
@@ -83,11 +69,9 @@ pub enum IpVersion {
 
 #[derive(Clone, Debug)]
 pub struct AllocationRequest {
-    /// A DHCPv6 request may arrive without a link-layer address.
-    pub mac: Option<[u8; 6]>,
-    pub client_id: Option<Vec<u8>>,
-    pub duid: Option<Vec<u8>>,
-    pub iaid: Option<u32>,
+    /// Receiving server interface, matching SetAllocationRule::interface_name.
+    pub interface_name: String,
+    pub interface: ClientInterface,
     pub client: ClientInfo,
     pub version: IpVersion,
     /// Address hints for this IP version. Leave empty for server selection.

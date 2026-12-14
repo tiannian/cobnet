@@ -3,7 +3,7 @@ use crate::DHCPService;
 use async_trait::async_trait;
 use serviceless::{Context, Handler, Message};
 
-/// Confirm network settings. Persist device identity, client metadata, observation times,
+/// Confirm network settings. Persist client interface identity, client metadata, observation times,
 /// IP and lease only for dynamic bindings.
 #[derive(Clone, Debug, Message)]
 #[message(result = DhcpResult<Allocation>)]
