@@ -1,5 +1,5 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 /// Identifiers available for a client interface.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -23,23 +23,6 @@ pub struct ClientInfo {
     pub user_class: Vec<String>,
     /// Client system architecture code for network boot.
     pub architecture: Option<u16>,
-}
-
-#[derive(Clone, Debug)]
-pub struct AddressInfo {
-    pub ip: IpAddr,
-    pub is_static: bool,
-    pub lease_expires_at: Option<SystemTime>,
-}
-
-#[derive(Clone, Debug)]
-pub struct InterfaceInfo {
-    pub interface: ClientInterface,
-    pub client: ClientInfo,
-    /// Static reservations and dynamic leases for this interface.
-    pub addresses: Vec<AddressInfo>,
-    pub first_seen: SystemTime,
-    pub last_seen: SystemTime,
 }
 
 #[derive(Clone, Debug, Default)]

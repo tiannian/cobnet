@@ -10,7 +10,7 @@ mod set_static_ip;
 mod types;
 mod update_config;
 pub use allocated::Allocated;
-pub use list_interface::{InterfacePage, ListInterface};
+pub use list_interface::{AddressInfo, InterfaceInfo, InterfacePage, ListInterface};
 pub use pre_allocation::PreAllocation;
 pub use set_allocation_rule::{Ipv4AllocationRule, SetAllocationRule};
 pub use set_custom_option::SetCustomOption;

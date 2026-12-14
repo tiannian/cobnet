@@ -1,10 +1,11 @@
-use super::{DhcpError, DhcpResult, InterfaceInfo};
+use super::{ClientInfo, ClientInterface, DhcpError, DhcpResult};
 use crate::DHCPService;
 use async_trait::async_trait;
 use serviceless::{Context, Handler, Message};
-
+use std::net::IpAddr;
 use std::num::NonZeroUsize;
 use std::ops::Range;
+use std::time::SystemTime;
 
 /// List one page of known interfaces, including static and dynamic bindings.
 #[derive(Clone, Debug, Message)]
@@ -31,6 +32,23 @@ pub struct InterfacePage {
     pub total: usize,
     pub page: NonZeroUsize,
     pub page_size: NonZeroUsize,
+}
+
+#[derive(Clone, Debug)]
+pub struct AddressInfo {
+    pub ip: IpAddr,
+    pub is_static: bool,
+    pub lease_expires_at: Option<SystemTime>,
+}
+
+#[derive(Clone, Debug)]
+pub struct InterfaceInfo {
+    pub interface: ClientInterface,
+    pub client: ClientInfo,
+    /// Static reservations and dynamic leases for this interface.
+    pub addresses: Vec<AddressInfo>,
+    pub first_seen: SystemTime,
+    pub last_seen: SystemTime,
 }
 
 #[async_trait]
