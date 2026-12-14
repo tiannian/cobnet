@@ -2,3 +2,6 @@
 name = "dhcp"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+serviceless = "0.8.0"
