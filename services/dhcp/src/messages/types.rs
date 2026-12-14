@@ -3,16 +3,38 @@ use std::time::{Duration, SystemTime};
 
 #[derive(Clone, Debug)]
 pub struct Device {
+    /// Administrator-configured name, independent of the client hostname.
     pub name: String,
     pub mac: [u8; 6],
+}
+
+/// Optional metadata reported by the DHCP client.
+/// Use `ClientInfo::default()` when no metadata is available.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClientInfo {
+    pub hostname: Option<String>,
+    pub fqdn: Option<String>,
+    /// Opaque DHCPv4 client identifier.
+    pub client_id: Option<Vec<u8>>,
+    pub vendor_class: Option<String>,
+    pub user_class: Vec<String>,
+    /// DHCPv6 unique identifier.
+    pub duid: Option<Vec<u8>>,
+    /// DHCPv6 identity association identifier for this binding.
+    pub iaid: Option<u32>,
+    /// Client system architecture code for network boot.
+    pub architecture: Option<u16>,
 }
 
 #[derive(Clone, Debug)]
 pub struct DeviceInfo {
     pub device: Device,
+    pub client: ClientInfo,
     pub ip: IpAddr,
     pub is_static: bool,
     pub lease_expires_at: Option<SystemTime>,
+    pub first_seen: SystemTime,
+    pub last_seen: SystemTime,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -43,6 +65,7 @@ pub enum IpVersion {
 #[derive(Clone, Debug)]
 pub struct AllocationRequest {
     pub device: Device,
+    pub client: ClientInfo,
     pub version: IpVersion,
     pub requested_ip: Option<IpAddr>,
     pub requested_options: Vec<OptionId>,
