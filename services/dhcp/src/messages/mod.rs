@@ -6,7 +6,7 @@ mod set_allocation_rule;
 mod set_custom_option;
 mod set_pxe_config;
 mod set_router_info;
-mod set_static_device;
+mod set_static_ip;
 mod types;
 mod update_config;
 pub use allocated::Allocated;
@@ -16,7 +16,7 @@ pub use set_allocation_rule::{Ipv4AllocationRule, SetAllocationRule};
 pub use set_custom_option::SetCustomOption;
 pub use set_pxe_config::SetPXEConfig;
 pub use set_router_info::SetRouterInfo;
-pub use set_static_device::SetStaticDevice;
+pub use set_static_ip::SetStaticIp;
 pub use types::*;
 pub use update_config::UpdateConfig;
 
