@@ -1,5 +1,5 @@
 [workspace]
-members = ["bins/cobnetd", "services/config", "services/dns", "services/listener"]
+members = ["bins/cobnetd", "services/config", "services/dhcp", "services/dns", "services/listener"]
 resolver = "3"
 
 [workspace.package]
