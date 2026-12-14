@@ -43,6 +43,9 @@ pub enum DnsError {
 
 #[derive(Debug, Error)]
 pub enum UpstreamConfigError {
+    #[error("expected direct, http://host:port or socks5://host:port without credentials")]
+    InvalidProxy,
+
     #[error("missing DNS scheme")]
     MissingScheme,
 

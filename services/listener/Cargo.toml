@@ -1,0 +1,15 @@
+[package]
+name = "listener"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+dns = { path = "../dns" }
+hickory-proto = "0.26.4"
+serde = { version = "1", features = ["derive"] }
+serviceless = "0.8.0"
+tokio = { version = "1", features = ["macros", "rt", "net", "sync"] }
+
+[dev-dependencies]
+tempfile = "3"

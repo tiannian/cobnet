@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+tokio-socks = { version = "0.5", default-features = false, features = ["tokio"] }
+async-http-proxy = { version = "1", features = ["runtime-tokio"] }
 futures-util = { version = "0.3", default-features = false, features = [
   "alloc",
 ] }
@@ -15,7 +17,7 @@ hickory-resolver = { version = "0.26.4", default-features = false, features = [
   "tokio",
   "tls-aws-lc-rs",
   "https-aws-lc-rs",
-  "webpki-roots",
+  "rustls-platform-verifier",
 ] }
 bytes = { version = "1", features = ["serde"] }
 tokio = { version = "1", features = ["macros", "rt", "time", "net", "io-util"] }

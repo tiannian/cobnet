@@ -6,11 +6,31 @@ use serviceless::{Context, Handler, Message, ReplyHandle};
 use std::time::Instant;
 
 #[derive(serde::Serialize, Clone, Debug, Message, PartialEq, Eq, Hash)]
-#[message(result = DnsResult<Vec<DnsRecord>>)]
+#[message(result = DnsResult<QueryResult>)]
 pub struct QueryRecord {
     pub name: String,
     pub record_type: RecordType,
     pub class: RecordClass,
+}
+
+/// DNS outcomes are distinct from transport and storage failures.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueryResult {
+    Answer(Vec<DnsRecord>),
+    /// NOERROR with no matching records.
+    NoData,
+    /// The upstream explicitly reported that the name does not exist.
+    NxDomain,
+}
+
+impl QueryResult {
+    #[cfg(test)]
+    pub(crate) fn expect_answer(self) -> Vec<DnsRecord> {
+        match self {
+            Self::Answer(records) => records,
+            other => panic!("expected DNS records, got {other:?}"),
+        }
+    }
 }
 
 impl TryFrom<&QueryRecord> for Query {
@@ -40,7 +60,7 @@ impl QueryRecord {
 const MAX_BACKGROUND_QUERIES: usize = 128;
 
 struct Answer {
-    records: Vec<DnsRecord>,
+    result: QueryResult,
     fetched: Instant,
 }
 
@@ -51,12 +71,12 @@ impl DnsService {
         async move {
             let local = storage.get(&key).await?;
             drop(storage);
-            let records = match local {
-                Some(records) => records,
+            let result = match local {
+                Some(records) => QueryResult::Answer(records),
                 None => upstream.query(&key).await?,
             };
             Ok(Answer {
-                records,
+                result,
                 fetched: Instant::now(),
             })
         }
@@ -67,14 +87,16 @@ impl DnsService {
         key: QueryRecord,
         generation: u64,
         answer: DnsResult<Answer>,
-    ) -> DnsResult<Vec<DnsRecord>> {
-        let Answer { records, fetched } = answer?;
+    ) -> DnsResult<QueryResult> {
+        let Answer { result, fetched } = answer?;
         // A local write or configuration change may have invalidated the cache
         // while this lookup was in flight.
-        if generation == self.generation {
-            self.cache.put(key, &records, fetched);
+        if generation == self.generation
+            && let QueryResult::Answer(records) = &result
+        {
+            self.cache.put(key, records, fetched);
         }
-        Ok(records)
+        Ok(result)
     }
 }
 
@@ -84,10 +106,10 @@ impl Handler<QueryRecord> for DnsService {
         &mut self,
         message: QueryRecord,
         _ctx: &mut Context<Self>,
-    ) -> DnsResult<Vec<DnsRecord>> {
+    ) -> DnsResult<QueryResult> {
         let key = message.normalized();
         if let Some(records) = self.cache.get(&key, Instant::now()) {
-            return Ok(records);
+            return Ok(QueryResult::Answer(records));
         }
         let result = self.lookup(key.clone()).await;
         self.finish_query(key, self.generation, result)
@@ -108,7 +130,7 @@ impl Handler<QueryRecord> for DnsService {
         }
         let key = message.normalized();
         if let Some(records) = self.cache.get(&key, Instant::now()) {
-            let _ = reply.send(Ok(records));
+            let _ = reply.send(Ok(QueryResult::Answer(records)));
             return;
         }
         let generation = self.generation;
@@ -157,11 +179,19 @@ mod tests {
             data: vec![192, 0, 2, last].into(),
         };
         service.storage.set(&key, record(1)).await.unwrap();
-        let first = service.handle(key.clone(), &mut ctx).await.unwrap();
+        let first = service
+            .handle(key.clone(), &mut ctx)
+            .await
+            .unwrap()
+            .expect_answer();
         assert_eq!(first, [record(1)]);
         // Bypass SetRecord to distinguish a cache hit from a second redb read.
         service.storage.set(&key, record(2)).await.unwrap();
-        let cached = service.handle(key.clone(), &mut ctx).await.unwrap();
+        let cached = service
+            .handle(key.clone(), &mut ctx)
+            .await
+            .unwrap()
+            .expect_answer();
         assert_eq!(cached.len(), 1);
         assert_eq!(cached[0].data, first[0].data);
         let generation = service.generation;
@@ -175,7 +205,7 @@ mod tests {
             .unwrap();
         assert!(service.cache.get(&key, Instant::now()).is_none());
         assert_eq!(
-            service.handle(key, &mut ctx).await.unwrap(),
+            service.handle(key, &mut ctx).await.unwrap().expect_answer(),
             [record(1), record(2), record(3)]
         );
     }
@@ -224,16 +254,22 @@ mod tests {
                 assert_ne!(peer, other);
                 socket.send_to(&packet, other).await.unwrap();
             });
-            let records = fast.unwrap().unwrap();
+            let records = fast.unwrap().unwrap().expect_answer();
             assert_eq!(records[0].data.as_ref(), &[192, 0, 2, 2]);
             assert_eq!(
-                addr.call(query("FAST.example.")).await.unwrap().unwrap()[0].data,
+                addr.call(query("FAST.example."))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .expect_answer()[0]
+                    .data,
                 records[0].data
             );
             addr.call(UpdateConfig {
                 config: DnsConfig {
                     record_database: None,
                     cache_size: None,
+                    proxy: None,
                     upstream_dns_servers: Some(vec![]),
                 },
             })
@@ -242,15 +278,14 @@ mod tests {
             .unwrap();
             socket.send_to(&late, peer).await.unwrap();
             assert_eq!(
-                slow.await.unwrap().unwrap()[0].data.as_ref(),
+                slow.await.unwrap().unwrap().expect_answer()[0]
+                    .data
+                    .as_ref(),
                 &[192, 0, 2, 1]
             );
-            assert!(
-                addr.call(query("slow.example"))
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .is_empty()
+            assert_eq!(
+                addr.call(query("slow.example")).await.unwrap().unwrap(),
+                QueryResult::NoData
             );
         })
         .await
