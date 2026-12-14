@@ -94,7 +94,7 @@ pub struct DnsConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_database: Option<PathBuf>,
 
-    /// Maximum cached upstream answer sets. Zero disables caching.
+    /// Maximum cached local and upstream answer sets. Zero disables caching.
     #[arg(long, env = "DNS_CACHE_SIZE")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_size: Option<usize>,

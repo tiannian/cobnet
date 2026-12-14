@@ -41,38 +41,28 @@ const MAX_BACKGROUND_QUERIES: usize = 128;
 
 struct Answer {
     records: Vec<DnsRecord>,
-    fetched: Option<Instant>,
+    fetched: Instant,
 }
 
 impl DnsService {
     fn lookup(&self, key: QueryRecord) -> impl Future<Output = DnsResult<Answer>> + Send + 'static {
         let storage = self.storage.clone();
-        let cache = self.cache.clone();
         let upstream = self.upstream.clone();
         async move {
             let local = storage.get(&key).await?;
             drop(storage);
-            if let Some(records) = local {
-                return Ok(Answer {
-                    records,
-                    fetched: None,
-                });
-            }
-            if let Some(records) = cache.lock().await.get(&key, Instant::now()) {
-                return Ok(Answer {
-                    records,
-                    fetched: None,
-                });
-            }
-            let records = upstream.query(&key).await?;
+            let records = match local {
+                Some(records) => records,
+                None => upstream.query(&key).await?,
+            };
             Ok(Answer {
                 records,
-                fetched: Some(Instant::now()),
+                fetched: Instant::now(),
             })
         }
     }
 
-    async fn finish_query(
+    fn finish_query(
         &mut self,
         key: QueryRecord,
         generation: u64,
@@ -80,11 +70,9 @@ impl DnsService {
     ) -> DnsResult<Vec<DnsRecord>> {
         let Answer { records, fetched } = answer?;
         // A local write or configuration change may have invalidated the cache
-        // while this request was waiting for its upstream.
-        if generation == self.generation
-            && let Some(at) = fetched
-        {
-            self.cache.lock().await.put(key, &records, at);
+        // while this lookup was in flight.
+        if generation == self.generation {
+            self.cache.put(key, &records, fetched);
         }
         Ok(records)
     }
@@ -98,8 +86,11 @@ impl Handler<QueryRecord> for DnsService {
         _ctx: &mut Context<Self>,
     ) -> DnsResult<Vec<DnsRecord>> {
         let key = message.normalized();
+        if let Some(records) = self.cache.get(&key, Instant::now()) {
+            return Ok(records);
+        }
         let result = self.lookup(key.clone()).await;
-        self.finish_query(key, self.generation, result).await
+        self.finish_query(key, self.generation, result)
     }
 
     async fn handle_preferred(
@@ -116,10 +107,14 @@ impl Handler<QueryRecord> for DnsService {
             return;
         }
         let key = message.normalized();
+        if let Some(records) = self.cache.get(&key, Instant::now()) {
+            let _ = reply.send(Ok(records));
+            return;
+        }
         let generation = self.generation;
         ctx.spawn_with_commit(self.lookup(key.clone()), move |service, _, result| {
             Box::pin(async move {
-                let result = service.finish_query(key, generation, result).await;
+                let result = service.finish_query(key, generation, result);
                 let _ = reply.send(result);
             })
         });
@@ -138,6 +133,52 @@ mod tests {
         net::UdpSocket,
         time::{Duration, timeout},
     };
+
+    #[tokio::test]
+    async fn local_records_are_cached_until_set_invalidates_the_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut service = DnsService::new(DnsConfig {
+            record_database: Some(dir.path().join("dns.redb")),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let mut ctx = Context::new(&service);
+        let key = QueryRecord {
+            name: "local.example".into(),
+            class: RecordClass::IN,
+            record_type: RecordType::A,
+        };
+        let record = move |last| DnsRecord {
+            name: "LOCAL.example.".into(),
+            class: key.class,
+            record_type: key.record_type,
+            ttl: 600,
+            data: vec![192, 0, 2, last].into(),
+        };
+        service.storage.set(&key, record(1)).await.unwrap();
+        let first = service.handle(key.clone(), &mut ctx).await.unwrap();
+        assert_eq!(first, [record(1)]);
+        // Bypass SetRecord to distinguish a cache hit from a second redb read.
+        service.storage.set(&key, record(2)).await.unwrap();
+        let cached = service.handle(key.clone(), &mut ctx).await.unwrap();
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].data, first[0].data);
+        let generation = service.generation;
+        let pending = service.lookup(key.clone()).await;
+        service
+            .handle(crate::SetRecord { record: record(3) }, &mut ctx)
+            .await
+            .unwrap();
+        service
+            .finish_query(key.clone(), generation, pending)
+            .unwrap();
+        assert!(service.cache.get(&key, Instant::now()).is_none());
+        assert_eq!(
+            service.handle(key, &mut ctx).await.unwrap(),
+            [record(1), record(2), record(3)]
+        );
+    }
 
     async fn receive(socket: &UdpSocket, last: u8) -> (Vec<u8>, std::net::SocketAddr) {
         let mut buf = [0; 512];

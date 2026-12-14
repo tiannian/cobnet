@@ -35,7 +35,7 @@ impl Handler<UpdateConfig> for DnsService {
             self.cache = Default::default();
             self.generation = self.generation.wrapping_add(1);
         }
-        self.cache.lock().await.resize(next.cache_size.unwrap());
+        self.cache.resize(next.cache_size.unwrap());
         self.config = next;
         Ok(())
     }
