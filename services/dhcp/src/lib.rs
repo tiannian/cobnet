@@ -6,7 +6,10 @@ pub use messages::*;
 
 use serviceless::{Service, service};
 
-pub struct DHCPService {}
+#[derive(Default)]
+pub struct DHCPService {
+    interfaces: messages::InterfaceRegistry,
+}
 
 #[service(name = "dhcp")]
 impl Service for DHCPService {}

@@ -1,4 +1,4 @@
-use super::{ClientInterface, DhcpError, DhcpResult};
+use super::{DhcpError, DhcpResult, InterfaceId};
 use crate::DHCPService;
 use async_trait::async_trait;
 use serviceless::{Context, Handler, Message};
@@ -7,17 +7,19 @@ use std::net::IpAddr;
 /// Reserve IPv4 and IPv6 addresses for one client interface.
 ///
 /// ```
-/// use dhcp::{ClientInterface, SetStaticIp};
+/// use dhcp::{InterfaceId, SetStaticIp};
 ///
+/// # fn reserve(interface_id: InterfaceId) {
 /// let request = SetStaticIp {
-///     interface: ClientInterface { mac: Some([2, 0, 0, 0, 0, 1]), ..Default::default() },
+///     interface_id,
 ///     ips: vec!["192.0.2.10".parse().unwrap(), "2001:db8::10".parse().unwrap()],
 /// };
+/// # }
 /// ```
 #[derive(Clone, Debug, Message)]
 #[message(result = DhcpResult<()>)]
 pub struct SetStaticIp {
-    pub interface: ClientInterface,
+    pub interface_id: InterfaceId,
     pub ips: Vec<IpAddr>,
 }
 

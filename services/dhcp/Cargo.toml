@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+uuid = { version = "1", features = ["v4"] }
 ipnet = "2"
 serviceless = "0.8.0"
 async-trait = "0.1"
