@@ -1,4 +1,4 @@
-use super::{ClientInfo, ClientInterface, DhcpError, DhcpResult, InterfaceId};
+use super::{ClientInfo, ClientInterface, DhcpError, DhcpResult};
 use crate::DHCPService;
 use async_trait::async_trait;
 use serviceless::{Context, Handler, Message};
@@ -43,7 +43,6 @@ pub struct AddressInfo {
 
 #[derive(Clone, Debug)]
 pub struct InterfaceInfo {
-    pub interface_id: InterfaceId,
     pub interface: ClientInterface,
     pub client: ClientInfo,
     /// Static reservations and dynamic leases for this interface.

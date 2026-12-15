@@ -1,10 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
-/// Opaque identifier assigned by the DHCP service.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct InterfaceId(pub uuid::Uuid);
-
 /// Identifiers available for a client interface.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClientInterface {
@@ -58,7 +54,7 @@ pub enum IpVersion {
 pub struct AllocationRequest {
     /// Receiving server interface, matching SetAllocationRule::interface_name.
     pub interface_name: String,
-    pub interface_id: InterfaceId,
+    pub interface: ClientInterface,
     pub client: ClientInfo,
     pub version: IpVersion,
     /// Address hints for this IP version. Leave empty for server selection.
