@@ -10,3 +10,9 @@ the user explicitly requests otherwise.
 Keep unrelated changes out of the commit. Verify the remote branch contains
 the commit and report its hash. If the push fails, report the blocker and
 the local commit hash.
+
+## Test files and directories
+
+Keep all files and directories created by tests under the workspace's
+`target/` directory. This includes databases, temporary files, and logs.
+Configure these paths explicitly when defaults would write elsewhere.
